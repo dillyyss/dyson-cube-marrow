@@ -2,9 +2,17 @@ namespace dyson_cube_marrow
 
 // Menu-local cursor. Never mirror it into Minecraft's carried stack too.
 // Persist against the player UUID so disconnects don't orphan held items.
+priv fn held_hash(b: [u8]) -> u64 {
+    if b[25] == 5u8 { return wire.get_u64_le(b,32u64) }
+    prim.id_hash_full(rail_id(b[25]))
+}
+priv fn held_max(b: [u8]) -> u8 {
+    if b[25] == 5u8 { b[26] } else { 64u8 }
+}
 priv fn held_read(hi: u64,lo: u64) -> Option<[u8; 40]> needs { marrow.Save } {
     let .Some((b,_)) = record_read(hi,lo,3u32) else { return .None }
-    if b[24] > 64u8 || b[25] > 4u8 || (b[24] == 0u8) != (b[25] == 0u8) { return .None }
+    if b[25] == 5u8 && (b[26] > 99u8 || held_hash(b) == 0u64) { return .None }
+    if b[24] > held_max(b) || b[25] > 5u8 || (b[24] == 0u8) != (b[25] == 0u8) { return .None }
     .Some(b)
 }
 priv fn held_write(b: [u8]) -> bool needs { marrow.Save } {
@@ -15,8 +23,10 @@ priv fn return_cursor(id: u32,b: [u8; 40]) -> bool needs { marrow.Save, marrow.W
     let empty = b.clone()
     empty[24] = 0u8
     empty[25] = 0u8
+    empty[26] = 0u8
+    wire.put_u64_le(mut empty,32u64,0u64)
     if !held_write(empty) { return false }
-    if marrow.WorldWrite.player_give(id,prim.id_hash_full(rail_id(b[25])),0u32,b[24].to_u32()) { return true }
+    if marrow.WorldWrite.player_give(id,held_hash(b),0u32,b[24].to_u32()) { return true }
     let _ = held_write(b)
     false
 }
@@ -44,7 +54,7 @@ priv fn click_delta(held: u8,count: u8,right: bool) -> i64 {
     std.num.min(64i64-count.to_i64(),if right { 1i64 } else { held.to_i64() })
 }
 priv fn cursor_click(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40]) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
-    cursor_move(id,m,at,gen,op,old,64i64,false)
+    cursor_move(id,m,at,gen,op,old,99i64,false)
 }
 priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],limit: i64,collect: bool) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
     if op < 40u8 || op > 113u8 || gen == 0u32 { return false }
@@ -54,9 +64,11 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
     let slot = (op-40u8)%37u8
     let count: u8 = 0u8
     let kind: u8 = 0u8
+    let incoming: u64 = 0u64
+    let capacity: u8 = 64u8
     let rail: [u8; 64] = [0u8; 64]
     if slot == 0u8 {
-        if m.receiver { return false }
+        if m.receiver || old[25] == 5u8 { return false }
         let .Some(b) = read_rail(at,m) else { return false }
         rail = b
         count = rail[40]
@@ -64,27 +76,45 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
     } else {
         let stack = marrow.WorldRead.player_slot_get(id,slot.to_u16()-1u16)
         if !marrow.stack_handle_is_empty(stack) {
-            if stack.aux_val != 0u64 || stack.amount > 64i64 { return false }
+            if stack.aux_val != 0u64 || stack.amount <= 0i64 || stack.amount > 99i64 { return false }
             for i in 1u8..5u8 {
                 if stack.key.bits == prim.id_hash_full(rail_id(i)) { kind = i; break }
             }
-            if kind == 0u8 { return false }
+            if kind == 0u8 {
+                kind = 5u8
+                incoming = stack.key.bits
+                // Probe only the source slot. The host applies the item's actual stack limit.
+                let room = marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,incoming,0u32,99i64,0u16,true).moved
+                if room < 0i64 || room > 99i64-stack.amount { return false }
+                capacity = (stack.amount+room).to_u8()
+            } else if stack.amount > 64i64 { return false }
             count = stack.amount.to_u8()
         }
     }
-    if collect && (old[24] == 0u8 || old[24] >= 64u8 || kind != old[25] || count == 0u8) { return false }
-    if old[24] > 0u8 && kind != 0u8 && kind != old[25] {
-        if limit != 64i64 { return false }
-        return swap_plain(id,slot,at,old,rail,kind,count)
+    let max = held_max(old)
+    let different = kind != old[25] || (kind == 5u8 && incoming != held_hash(old))
+    if collect && (old[24] == 0u8 || old[24] >= max || different || count == 0u8) { return false }
+    if old[24] > 0u8 && kind != 0u8 && different {
+        if limit != 99i64 { return false }
+        return swap_plain(id,slot,at,old,rail,kind,count,incoming,capacity)
     }
-    let delta = if collect { -std.num.min(count.to_i64(),64i64-old[24].to_i64()) } else { std.num.min(limit,click_delta(old[24],count,op >= 77u8)) }
+    let delta: i64 = 0i64
+    if collect { delta = -std.num.min(count.to_i64(),max.to_i64()-old[24].to_i64()) }
+    else if old[24] == 0u8 { delta = click_delta(0u8,count,op >= 77u8) }
+    else {
+        if count >= max { return false }
+        let desired = if op >= 77u8 { 1i64 } else { old[24].to_i64() }
+        delta = std.num.min(limit,std.num.min(desired,max.to_i64()-count.to_i64()))
+    }
     if delta == 0i64 { return false }
     let item = if kind == 0u8 { old[25] } else { kind }
     let next = old.clone()
     next[24] = (old[24].to_i64()-delta).to_u8()
     next[25] = if next[24] == 0u8 { 0u8 } else { item }
     wire.put_u32_le(mut next,28u64,gen)
-    let hash = prim.id_hash_full(rail_id(item))
+    let hash = if old[24] != 0u8 { held_hash(old) } else if kind == 5u8 { incoming } else { prim.id_hash_full(rail_id(item)) }
+    next[26] = if next[25] != 5u8 { 0u8 } else if old[24] == 0u8 { capacity } else { max }
+    wire.put_u64_le(mut next,32u64,if item == 5u8 && old[24].to_i64() != delta { hash } else { 0u64 })
     if slot != 0u8 && marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,hash,0u32,delta,0u16,true).moved != delta { return false }
     if delta > 0i64 && !held_write(next) { return false }
     let updated = rail.clone()
@@ -155,12 +185,12 @@ priv fn drag_slots(id: u32,m: Machine,at: u64,gen: u32,held: [u8; 40],mask: u64,
     for i in 0u64..37u64 {
         if (mask & (1u64 << i)) == 0u64 { continue }
         if i == 0u64 {
-            if m.receiver { continue }
+            if m.receiver || held[25] == 5u8 { continue }
             let .Some(b) = read_rail(at,m) else { return }
             if b[40] >= 64u8 || (b[41] != 0u8 && b[41] != held[25]) { continue }
         } else {
             let s = marrow.WorldRead.player_slot_get(id,i.to_u16()-1u16)
-            if !marrow.stack_handle_is_empty(s) && (s.aux_val != 0u64 || s.amount >= 64i64 || s.key.bits != prim.id_hash_full(rail_id(held[25]))) { continue }
+            if !marrow.stack_handle_is_empty(s) && (s.aux_val != 0u64 || s.amount >= held_max(held).to_i64() || s.key.bits != held_hash(held)) { continue }
         }
         eligible = eligible | (1u64 << i)
         count += 1u8
@@ -203,10 +233,12 @@ test "drag divides across player and machine, retaining the remainder" {
     }
 }
 
-priv fn swap_plain(id: u32,slot: u8,at: u64,held: [u8; 40],rail: [u8; 64],kind: u8,count: u8) -> bool needs { marrow.Save, marrow.WorldWrite } {
+priv fn swap_plain(id: u32,slot: u8,at: u64,held: [u8; 40],rail: [u8; 64],kind: u8,count: u8,incoming: u64,capacity: u8) -> bool needs { marrow.Save, marrow.WorldWrite } {
     let next = held.clone()
     next[24] = count
     next[25] = kind
+    next[26] = if kind == 5u8 { capacity } else { 0u8 }
+    wire.put_u64_le(mut next,32u64,incoming)
     if slot == 0u8 {
         let replacement = rail.clone()
         replacement[40] = held[24]
@@ -217,8 +249,8 @@ priv fn swap_plain(id: u32,slot: u8,at: u64,held: [u8; 40],rail: [u8; 64],kind: 
         return false
     }
     let index = slot.to_u16()-1u16
-    let from = prim.id_hash_full(rail_id(kind))
-    let into = prim.id_hash_full(rail_id(held[25]))
+    let from = if kind == 5u8 { incoming } else { prim.id_hash_full(rail_id(kind)) }
+    let into = held_hash(held)
     let removed = marrow.WorldWrite.player_inventory_transfer(id,index,from,0u32,-count.to_i64(),0u16,false)
     if removed.moved == 0i64 { return false }
     if removed.moved == -count.to_i64() {
@@ -264,20 +296,20 @@ test "single selection swaps unlike components in player and ejector slots" {
 
 // Vanilla PICKUP_ALL visits incomplete stacks before full ones.
 priv fn collect_matching(id: u32,m: Machine,at: u64,gen: u32,held: [u8; 40],target: u8) needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
-    if target > 36u8 || held[24] == 0u8 || held[24] >= 64u8 || gen == 0u32 || wire.get_u32_le(held,28u64) != gen { return }
+    if target > 36u8 || held[24] == 0u8 || held[24] >= held_max(held) || gen == 0u32 || wire.get_u32_le(held,28u64) != gen { return }
     if target == 0u8 {
         if m.receiver { return }
         let .Some(r) = read_rail(at,m) else { return }
         if r[40] != 0u8 { return }
     } else if !marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(id,target.to_u16()-1u16)) { return }
     let current = held.clone()
-    let hash = prim.id_hash_full(rail_id(held[25]))
+    let hash = held_hash(held)
     for pass in 0u8..2u8 {
         for j in 0u8..37u8 {
             let slot = if j == 0u8 { 0u8 } else if j <= 27u8 { j+9u8 } else { j-27u8 }
             let amount: i64 = 0i64
             if slot == 0u8 {
-                if m.receiver { continue }
+                if m.receiver || held[25] == 5u8 { continue }
                 let .Some(r) = read_rail(at,m) else { return }
                 if r[41] != held[25] { continue }
                 amount = r[40].to_i64()
@@ -286,10 +318,10 @@ priv fn collect_matching(id: u32,m: Machine,at: u64,gen: u32,held: [u8; 40],targ
                 if s.key.bits != hash || s.aux_val != 0u64 { continue }
                 amount = s.amount
             }
-            if amount <= 0i64 || amount > 64i64 || (amount == 64i64) != (pass == 1u8) { continue }
+            if amount <= 0i64 || amount > held_max(held).to_i64() || (amount == held_max(held).to_i64()) != (pass == 1u8) { continue }
             if !cursor_move(id,m,at,gen,40u8+slot,current,64i64,true) { return }
             let .Some(updated) = held_read(wire.get_u64_le(held,8u64),wire.get_u64_le(held,16u64)) else { return }
-            if updated[24] >= 64u8 || updated[24] <= current[24] { return }
+            if updated[24] >= held_max(held) || updated[24] <= current[24] { return }
             current = updated
         }
     }
@@ -322,5 +354,44 @@ test "collect respects session, empty target, partial priority and cursor capaci
         assert c[24] == 64u8 && c[25] == 1u8
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(1u32,0u16))
         assert marrow.WorldRead.player_slot_get(1u32,9u16).amount == 54i64
+    }
+}
+
+test "ordinary inventory split, capped merge, reload, unlike swap and rail rejection" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d {x:0.0f64,y:60.0f64,z:0.0f64})
+    let v = marrow.player_vitals_empty()
+    v.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(sim,1u32,.Some(v))
+    let m = Machine {dim:0i32,x:0i32,y:60i32,z:0i32,receiver:false,hi:1u64,lo:2u64}
+    let pearl = prim.id_hash_full("minecraft:ender_pearl")
+    let stone = prim.id_hash_full("minecraft:stone")
+    marrow.sim_set_item_max_stack(sim,pearl,0u32,16u32)
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let a = marrow.StackHandle {key:resource.key_from_bits(pearl),amount:11i64,aux_val:0u64}
+        assert marrow.WorldWrite.set_player_slot(1u32,0u16,a)
+        a.amount = 14i64
+        assert marrow.WorldWrite.set_player_slot(1u32,1u16,a)
+        let .Some(empty) = held_read(1u64,2u64) else { assert false; return }
+        assert cursor_click(1u32,m,8u64,7u32,78u8,empty)
+        let .Some(b) = held_read(1u64,2u64) else { assert false; return }
+        assert b[24] == 6u8 && held_max(b) == 16u8 && held_hash(b) == pearl
+        assert !cursor_click(1u32,m,8u64,7u32,40u8,b)
+        assert cursor_click(1u32,m,8u64,7u32,42u8,b)
+        assert marrow.WorldRead.player_slot_get(1u32,1u16).amount == 16i64
+        assert on_world_load()
+        let .Some(c) = held_read(1u64,2u64) else { assert false; return }
+        assert c[24] == 4u8 && held_hash(c) == pearl
+        a.key = resource.key_from_bits(stone)
+        a.amount = 22i64
+        assert marrow.WorldWrite.set_player_slot(1u32,2u16,a)
+        assert cursor_click(1u32,m,8u64,7u32,43u8,c)
+        let .Some(d) = held_read(1u64,2u64) else { assert false; return }
+        assert held_hash(d) == stone && d[24] == 22u8
+        let stack = marrow.WorldRead.player_slot_get(1u32,2u16)
+        assert stack.key.bits == pearl && stack.amount == 4i64
+        assert return_cursor(1u32,d)
     }
 }
