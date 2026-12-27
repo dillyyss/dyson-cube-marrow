@@ -52,12 +52,17 @@ pub fn on_port_io() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldW
         if expected == 0u32 || child == 0u32 || state != expected || !intact { return false }
         let .Some(b) = read_rail(at,m) else { return false }
         if r.op == marrow.PORT_IO_OP_QUERY {
-            let page: [marrow.PortSlotView; 1] = [rail_view(b,r.domain)]
+            let view = rail_view(b,r.domain)
+            if r.domain == marrow.PORT_DOMAIN_ITEM {
+                let .Some(meta) = rail_meta(b) else { return false }
+                view.meta_id = meta
+            }
+            let page: [marrow.PortSlotView; 1] = [view]
             if r.slot_start != 0u32 || r.amount <= 0i64 { return marrow.port_io_reply_slots(1u32,page[0u64..0u64]) }
             return marrow.port_io_reply_slots(1u32,page)
         }
-        let moved: i64 = rail_io(mut b,r,server_rules())
-        if moved > 0i64 && !r.simulate && !marrow.Save.save_blob(rail_key(at),b) { return marrow.port_io_reply_amount(0i64) }
+        let moved: i64 = component_io(mut b,r,server_rules())
+        if moved > 0i64 && !r.simulate && !save_rail(at,b) { return marrow.port_io_reply_amount(0i64) }
         return marrow.port_io_reply_amount(moved)
     }
     false

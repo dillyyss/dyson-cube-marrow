@@ -4,14 +4,22 @@ namespace dyson_cube_marrow
 // callback cannot be overwritten by another machine's directory flush.
 priv fn rail_key(at: u64) -> u64 { 0x4443505241494C00u64+at }
 priv fn reset_rail(at: u64,m: Machine) -> bool needs { marrow.Save } {
-    let b: [u8; 64] = [0u8; 64]
+    let b: [u8; 4160] = [0u8; 4160]
     encode_machine(mut b,0u64,m)
     wire.put_u64_le(mut b,56u64,rail_key(at))
-    marrow.Save.save_blob(rail_key(at),b)
+    save_rail(at,b)
 }
-priv fn read_rail(at: u64,m: Machine) -> Option<[u8; 64]> needs { marrow.Save } {
-    let b: [u8; 64] = [0u8; 64]
-    if marrow.Save.load_blob(rail_key(at),mut b) != 64i64 || wire.get_u64_le(b,56u64) != rail_key(at) { return .None }
+priv fn read_rail(at: u64,m: Machine) -> Option<[u8; 4160]> needs { marrow.Save } {
+    let b: [u8; 4160] = [0u8; 4160]
+    let size = marrow.Save.load_blob(rail_key(at),mut b)
+    if size < 64i64 || size > 4160i64 || wire.get_u64_le(b,56u64) != rail_key(at) { return .None }
+    let n = rail_patch_len(b)
+    if size.to_u64() != 64u64+n { return .None }
+    if n != 0u64 {
+        if b[40] == 0u8 || n <= 12u64 { return .None }
+        let patch = b[64u64..64u64+n]
+        if std.hash.xxh64(patch,0u64).to_u32() != wire.get_u32_le(b,44u64) || !cargo_patch_supported(patch) { return .None }
+    }
     let v: Machine = machine_at(b,0u64)
     if b[0] != 1u8 || v.dim != m.dim || v.x != m.x || v.y != m.y || v.z != m.z || v.hi != m.hi || v.lo != m.lo { return .None }
     if b[1] > 64u8 || b[2] > 30u8 || b[3] >= 120u8 || b[40] > 64u8 || b[41] > 4u8 || (b[40] == 0u8) != (b[41] == 0u8) { return .None }
@@ -36,7 +44,7 @@ priv fn rail_io(mut b: [u8],r: marrow.PortIoRequest,c: Rules) -> i64 {
         let n = std.num.min(r.amount,b[40].to_i64())
         if !r.simulate {
             b[40] -= n.to_u8()
-            if b[40] == 0u8 { b[41] = 0u8 }
+            if b[40] == 0u8 { clear_rail_item(mut b) }
         }
         return n
     }
@@ -78,7 +86,7 @@ priv fn rail_step(mut b: [u8],s: Sphere,w: marrow.WorldInfo,sky: bool,c: Rules) 
     b[1] = next.ramp.to_u8()
     b[2] = (next.cooldown-1u32).to_u8()
     b[40] = next.count.to_u8()
-    if b[40] == 0u8 { b[41] = 0u8 }
+    if b[40] == 0u8 { clear_rail_item(mut b) }
     wire.put_u64_le(mut b,48u64,w.game_time.to_u64())
     .Some(out)
 }
@@ -90,17 +98,17 @@ priv fn run_rail(at: u64,m: Machine,c: Rules) needs { marrow.Save, marrow.WorldR
     let sky: bool = overworld(m.dim) && marrow.WorldRead.sees_sky(m.dim,m.x,m.y+2i32,m.z)
     let before = b.clone()
     let completed: Option<Sphere> = rail_step(mut b,s,w,sky,c)
-    if !marrow.Save.save_blob(rail_key(at),b) { return }
+    if !save_rail(at,b) { return }
     if completed is .Some(out) {
         if !save_sphere(m.hi,m.lo,out) {
             // Restore the paid progress, energy, cargo and previous launch tick together.
-            let _ = marrow.Save.save_blob(rail_key(at),before)
+            let _ = save_rail(at,before)
         }
     }
 }
 
 test "filter, dry runs, warmup, cooldown and actual beam launch" {
-    let b: [u8; 64] = [0u8; 64]
+    let b: [u8; 4160] = [0u8; 4160]
     let r: marrow.PortIoRequest = marrow.port_io_request_empty()
     r.op = marrow.PORT_IO_OP_INSERT
     r.amount = 1i64
@@ -155,9 +163,10 @@ priv fn drop_count(mut state: [u64; 1],remaining: u8) -> u8 {
         if r-r%21u64+20u64 < 2147483648u64 { return std.num.min(remaining,10u8+(r%21u64).to_u8()) }
     }
 }
-priv fn recover_cargo(at: u64,m: Machine) -> bool needs { marrow.Core, marrow.Save, marrow.WorldWrite } {
+priv fn recover_cargo(at: u64,m: Machine) -> bool needs { marrow.Core, marrow.Save, marrow.WorldWrite, marrow.WorldRead } {
     let .Some(b) = read_rail(at,m) else { return false }
     if b[40] == 0u8 { return true }
+    let .Some(meta) = rail_meta(b) else { return false }
     let state = [(marrow.Core.wall_time_ns() ^ rail_key(at) ^ 25214903917u64) & 281474976710655u64]
     let x = m.x.to_f64()+drop_unit(mut state)*0.75f64+0.125f64
     let y = m.y.to_f64()+drop_unit(mut state)*0.75f64
@@ -167,16 +176,16 @@ priv fn recover_cargo(at: u64,m: Machine) -> bool needs { marrow.Core, marrow.Sa
         let n = drop_count(mut state,b[40])
         let remainder = b.clone()
         remainder[40] -= n
-        if remainder[40] == 0u8 { remainder[41] = 0u8 }
-        if !marrow.Save.save_blob(rail_key(at),remainder) { return false }
-        let stack = marrow.StackHandle { key:resource.key_from_bits(prim.id_hash_full(rail_id(b[41]))),amount:n.to_i64(),aux_val:0u64 }
+        if remainder[40] == 0u8 { clear_rail_item(mut remainder) }
+        if !save_rail(at,remainder) { return false }
+        let stack = marrow.StackHandle { key:resource.key_from_bits(prim.id_hash_full(rail_id(b[41]))),amount:n.to_i64(),aux_val:meta.to_u64() }
         let dx = drop_speed(mut state)
         let dy = drop_speed(mut state)+0.2f64
         let dz = drop_speed(mut state)
         let vel = marrow.Vec3d { x:dx,y:dy,z:dz }
         if !marrow.WorldWrite.drop_item_ex(m.dim,pos,vel,stack,0i32) {
             // Earlier accepted fragments have already been deducted.
-            let _ = marrow.Save.save_blob(rail_key(at),b)
+            let _ = save_rail(at,b)
             return false
         }
         b = remainder
@@ -194,10 +203,12 @@ test "rejected drop retains cargo and successful retry clears it once" {
         let .Some(b) = read_rail(8u64,m) else { assert false; return }
         b[40] = 64u8
         b[41] = 4u8
-        assert marrow.Save.save_blob(rail_key(8u64),b)
+        let meta = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{batch:4}")
+        assert set_rail_meta(mut b,meta)
+        assert save_rail(8u64,b)
         assert !recover_cargo(8u64,m)
         let .Some(held) = read_rail(8u64,m) else { assert false; return }
-        assert held[40] == 64u8 && held[41] == 4u8
+        assert held[40] == 64u8 && held[41] == 4u8 && matches_rail(held,meta)
         assert recover_cargo(8u64,m)
         let .Some(done) = read_rail(8u64,m) else { assert false; return }
         assert done[40] == 0u8 && done[41] == 0u8
@@ -208,6 +219,7 @@ test "rejected drop retains cargo and successful retry clears it once" {
     let total = 0i64
     for i in 0u64..drops.len() {
         let d = drops[i].clone()
+        assert d.stack.aux_val > 0u64 && d.stack.aux_val == drops[0].stack.aux_val
         assert d.stack.amount > 0i64 && d.stack.amount <= 30i64
         if i+1u64 < drops.len() { assert d.stack.amount >= 10i64 }
         assert d.stack.key.bits == prim.id_hash_full(rail_id(4u8))
@@ -237,25 +249,27 @@ test "failed sphere update restores launch cargo, charge, energy and timing" {
         b[3] = 119u8
         b[40] = 1u8
         b[41] = 1u8
+        let meta = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{batch:1}")
+        assert set_rail_meta(mut b,meta)
         wire.put_u32_le(mut b,20u64,20000u32)
-        assert marrow.Save.save_blob(rail_key(8u64),b)
+        assert save_rail(8u64,b)
         assert save_sphere(m.hi,m.lo,empty_sphere())
         let .Some((saved,_)) = catalog_page(0u32) else { assert false; return }
         assert marrow.Save.save_blob(catalog_key(0u32),[1u8])
         run_rail(8u64,m,defaults())
         let .Some(after) = read_rail(8u64,m) else { assert false; return }
-        for i in 0u64..64u64 { assert after[i] == b[i] }
+        for i in 0u64..4160u64 { assert after[i] == b[i] }
         assert marrow.Save.save_blob(catalog_key(0u32),saved)
         run_rail(8u64,m,defaults())
         let .Some(done) = read_rail(8u64,m) else { assert false; return }
-        assert done[40] == 0u8 && wire.get_u64_le(done,48u64) == 480u64
+        assert done[40] == 0u8 && rail_patch_len(done) == 0u64 && wire.get_u64_le(done,48u64) == 480u64
         let .Some(s) = load_sphere(m.hi,m.lo) else { assert false; return }
         assert s.beams == 1u32
     }
 }
 
 test "ejector extraction cannot drain power, mismatched cargo or another slot" {
-    let b: [u8; 64] = [0u8; 64]
+    let b: [u8; 4160] = [0u8; 4160]
     b[40] = 17u8
     b[41] = 3u8
     wire.put_u32_le(mut b,20u64,7000u32)

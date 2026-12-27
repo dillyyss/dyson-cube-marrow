@@ -34,15 +34,26 @@ pub fn capacity(s: Sphere,c: Rules) -> u32 {
 pub fn progress(s: Sphere,c: Rules) -> f64 {
     s.sails.to_f64()/c.max_sails.to_f64()
 }
+// Keep Java int bit patterns on disk. Compare with signed ordering.
+pub fn generation_bits(sails: u32,rate: u32) -> u32 {
+    ((sails.to_u64()*rate.to_u64())%4294967296u64).to_u32()
+}
+pub fn generation_balance(previous: u32,sails: u32,rate: u32) -> u32 {
+    let power = generation_bits(sails,rate)
+    let sum = ((previous.to_u64()+power.to_u64())%4294967296u64).to_u32()
+    if sum.to_i32() < power.to_i32() { sum } else { power }
+}
 // Called once per Overworld level pre-tick. Unused power does not accumulate.
 pub fn generate(s: Sphere,c: Rules) -> Sphere {
     let out: Sphere = s.clone()
     out.consumed = 0u32
-    out.stored = out.sails*c.per_sail
+    out.stored = generation_balance(out.stored,out.sails,c.per_sail)
     out
 }
 pub fn extract(s: Sphere,request: u32) -> (Sphere,u32) {
     let out: Sphere = s.clone()
+    // A negative Java balance must never cross an unsigned energy port.
+    if out.stored > 2147483647u32 { return (out,0u32) }
     let amount: u32 = std.num.min(request,out.stored)
     out.stored -= amount
     out.consumed += amount
@@ -126,6 +137,14 @@ test "receivers share the per-tick budget and generation resets consumption" {
     assert fresh.stored == 60000000u32 && fresh.consumed == 0u32
     let (d,full) = receive(fresh,c,99999999u32,true,false,true)
     assert full == 100000000u32 && d.consumed == 1u32
+}
+test "Java signed generation wraps on multiplication and on refill without emitting phantom FE" {
+    assert generation_bits(50000000u32,100u32) == 705032704u32
+    assert generation_balance(1200000000u32,50000000u32,24u32) == 2400000000u32
+    assert generation_balance(2400000000u32,50000000u32,24u32) == 3600000000u32
+    let s = Sphere { beams: 1u32,sails: 1u32,stored: 2400000000u32,consumed: 0u32 }
+    let (next,amount) = extract(s,50000000u32)
+    assert amount == 0u32 && next.consumed == 0u32
 }
 test "receiver requires daylight clear weather and sky" {
     let s: Sphere = Sphere { beams: 1u32, sails: 1u32, stored: 20u32, consumed: 0u32 }

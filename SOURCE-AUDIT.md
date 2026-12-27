@@ -12,7 +12,7 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | EMRailEjectorControllerBlock | structure, collision | Controller shape and installation. Compare live shape selection. |
 | MultiblockStructureBlock | lifecycle, collision | Split collision, child picking, removal. Check empty shape handling. |
 | RayReceiverControllerBlock | structure, collision | Tall placement and shapes. Check live selection. |
-| EMRailEjectorBlockEntity | rail, tracking, ports, menu | Progress, cargo, bottom extraction and launch rollback. Machine cargo overrides remain open. Source container scatter uses a separate RNG. |
+| EMRailEjectorBlockEntity | rail, tracking, ports, menu | Progress, cargo, bottom extraction and launch rollback. Canonical cargo survives reloads, drops and transfers. Stack limit and custom Dyson overrides remain unsupported. Source container scatter uses a separate RNG. |
 | MultiblockStructureBlockEntity | lifecycle, menu, ports | Committed child and controller removals invalidate menus and ports before loaded cleanup, including same-state replacement. Break overlay forwarding remains open. |
 | RayReceiverBlockEntity | power, tracking, ports, sound | Sky, rain, migrated FE balances, partial output refunds, tracking and client timing. Custom dimensions and transfer failure handling remain open. |
 | ClientSetup | render, preview, screen | Client hooks. Resource reload and host timing require comparison. |
@@ -36,8 +36,8 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | MultiblockStructure | structure, lifecycle | Controller footprints, clearance, rollback and loaded chunks. |
 | ClientSubscribeSphereMessage | menu, persistence | Validated session and sender. Server resolves the ID instead of accepting arbitrary IDs. |
 | DysonSphereSyncMessage | menu | Four-tick refresh and initial snapshot scoped to the viewer. No unrelated sphere or subscriber records. |
-| NumberUtils | screen | Grouping, ratios and suffixes. Local post-alpha build matches Java DecimalFormat at tested binary halfway cases for power and progress. Marrow 0.3.18 with Blood 0.0.25 passed 68 automated tests and strict wiring. In-world display remains unverified. JVM locale-specific separators remain open. |
-| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. Menu v5 transports verified component patches to the owner. No global client copy of private records. |
+| NumberUtils | screen | Grouping, ratios and suffixes. Local post-alpha build matches Java DecimalFormat at tested binary halfway cases for power and progress. Marrow 0.3.18 with Blood 0.0.25 passed 80 core checks. In-world display remains unverified. JVM locale-specific separators remain open. |
+| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. Menu v6 transports verified component patches to the owner. No global client copy of private records. |
 | DysonSphereProgressSavedData | persistence, commands | Indexed UUID and named operator records. Legacy detached records need a new reference to become enumerable. |
 | DysonSphereStructure | lib, power | Counts, generation and consumption. Extreme integer behavior needs further comparison. |
 
@@ -48,3 +48,10 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 3. Compare two named or enchanted stacks of the same item before and after a swap and reconnect. Rebind a hotbar key and swap-offhand. Try empty, occupied and incompatible slots. Check that the rail refuses unrelated items and preserves the original slot.
 4. Remove a controller while two viewers are connected. Replace it at the same position. Verify both old screens close and no delayed action applies to the replacement.
 5. Watch sphere values through multiple charging cycles. Inventory actions should update independently of the four-tick sphere cadence.
+
+
+### Local 0.3.18 checkpoint
+
+Menu v6 requires matching endpoints. Bit 6 flags ejector metadata after any cursor patch with a trailing two-byte cargo length. Each patch is limited to 4096 bytes. The server rejects lossy exports and unsupported overrides. Test named cargo through split, merge, disconnect, reload and teardown before live use.
+
+Generation follows signed Java multiplication and refill. Negative balances cannot supply energy. This deliberately avoids reproducing negative transfers. The absent upstream projectile texture is excluded from scoring. No live verification or new publication.

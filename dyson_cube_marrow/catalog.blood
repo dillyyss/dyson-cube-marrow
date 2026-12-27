@@ -61,7 +61,7 @@ priv fn generate_index(c: Rules) needs { marrow.Save } {
             if b[p] == 1u8 {
                 let .Some(name) = indexed_name(hi) else { continue }
                 let .Some(r) = named_record(name) else { continue }
-                let power = wire.get_u32_le(r,12u64)*c.per_sail
+                let power = generation_balance(wire.get_u32_le(r,16u64),wire.get_u32_le(r,12u64),c.per_sail)
                 if wire.get_u32_le(r,16u64) == power && wire.get_u32_le(r,20u64) == 0u32 { continue }
                 wire.put_u32_le(mut r,16u64,power)
                 wire.put_u32_le(mut r,20u64,0u32)
@@ -69,7 +69,7 @@ priv fn generate_index(c: Rules) needs { marrow.Save } {
             } else {
                 let .Some((r,exists)) = record_read(hi,lo,1u32) else { continue }
                 if !exists { continue }
-                let power = wire.get_u32_le(r,28u64)*c.per_sail
+                let power = generation_balance(wire.get_u32_le(r,32u64),wire.get_u32_le(r,28u64),c.per_sail)
                 if wire.get_u32_le(r,32u64) == power && wire.get_u32_le(r,36u64) == 0u32 { continue }
                 wire.put_u32_le(mut r,32u64,power)
                 wire.put_u32_le(mut r,36u64,0u32)

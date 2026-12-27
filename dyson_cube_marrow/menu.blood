@@ -112,7 +112,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             req = action.bytes.clone()
             sender = action.sender
         } else {
-            let .Some((who,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_request_v5"),mut req) else { break }
+            let .Some((who,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_request_v6"),mut req) else { break }
             if n == 0u32 || n != (if extended_action(req[0]) { 21u32 } else { 13u32 }) || who == 0u32 { continue }
             sender = who
         }
@@ -160,7 +160,9 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         else if req[0] >= 40u8 { let _ = cursor_click(sender,m,at,menu.session_gen,req[0],cursor) }
         else if req[0] >= 3u8 && cursor[24] == 0u8 { let _ = quick_move(sender,at,m,req[0]) }
         let c: Rules = server_rules()
-        let p: [u8; 4154] = [0u8; 4154]
+        let p: [u8; 8252] = [0u8; 8252]
+        let cargo_bytes: [u8; 4096] = [0u8; 4096]
+        let cargo_len = 0u64
         let .Some(held) = held_read(hi,lo) else { continue }
         p[40] = held[24]
         p[41] = held[25]
@@ -175,10 +177,12 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             p[5] = b[3]
             p[6] = b[40]
             p[7] = b[41]
+            cargo_len = rail_patch_len(b)
+            for j in 0u64..cargo_len { cargo_bytes[j] = b[64u64+j] }
             wire.put_u32_le(mut p,8u64,wire.get_u32_le(b,20u64))
             wire.put_u32_le(mut p,12u64,c.ejector_buffer)
         }
-        if wire.get_u32_le(req,1u64) == menu.session_gen && !sphere_refresh_due() {
+        if cargo_len == 0u64 && wire.get_u32_le(req,1u64) == menu.session_gen && !sphere_refresh_due() {
             p[16] = held[24]
             p[17] = held[25]
             if held[25] == 5u8 { wire.put_u64_le(mut p,18u64,held_hash(held)) }
@@ -190,7 +194,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
                 p[4] = p[4] | 128u8
                 end += size
             }
-            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v5"),p[0u64..end])
+            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v6"),p[0u64..end])
             continue
         }
         if held[25] == 5u8 { wire.put_u64_le(mut p,42u64,held_hash(held)) }
@@ -199,7 +203,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         wire.put_u32_le(mut p,20u64,s.sails)
         wire.put_u32_le(mut p,24u64,capacity(s,c))
         wire.put_u32_le(mut p,28u64,c.max_sails)
-        wire.put_u32_le(mut p,32u64,s.sails*c.per_sail)
+        wire.put_u32_le(mut p,32u64,generation_bits(s.sails,c.per_sail))
         wire.put_u32_le(mut p,36u64,s.consumed)
         let len = 58u64
         if held[27] != 0u8 {
@@ -207,7 +211,13 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             if size == 0u64 { continue }
             len += size
         }
-        let _: bool = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v5"),p[0u64..len])
+        if cargo_len > 0u64 {
+            p[4] = p[4] | 64u8
+            for j in 0u64..cargo_len { p[len+j] = cargo_bytes[j] }
+            wire.put_u16_le(mut p,len+cargo_len,cargo_len.to_u16())
+            len += cargo_len+2u64
+        }
+        let _: bool = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v6"),p[0u64..len])
     }
     lease.value.pending_requests = move pending
 }
@@ -258,7 +268,7 @@ test "structure activation resolves the owned controller and server checks reach
     }
     let session = marrow.PlayerOpenMenu { owner_mod_hash:prim.id_hash_full("dyson-cube-marrow"),screen_id:MACHINE_SCREEN,is_vanilla_container:false,has_pos:true,dim:0i32,x:4i32,y:60i32,z:4i32,session_gen:27u32 }
     assert marrow.sim_set_player_open_menu(sim,1u32,.Some(session))
-    let channel = prim.id_hash_full("dysoncubeproject:menu_request_v5")
+    let channel = prim.id_hash_full("dysoncubeproject:menu_request_v6")
     marrow.sim_push_packet(sim,channel,1u32,[1u8,26u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
         let _ = on_server_tick()
@@ -288,7 +298,7 @@ test "structure activation resolves the owned controller and server checks reach
         panel.token = 1u64
         let replies = 0u32
         for i in 0u64..st.sent.len() {
-            if st.sent[i].channel != prim.id_hash_full("dysoncubeproject:menu_v5") { continue }
+            if st.sent[i].channel != prim.id_hash_full("dysoncubeproject:menu_v6") { continue }
             let bytes = st.sent[i].payload.view_of()
             if replies == 0u32 { assert bytes.len() == 58u64 } else { assert bytes.len() == 34u64 }
             assert receive_panel(mut panel,bytes)
@@ -393,4 +403,16 @@ priv fn sphere_refresh_due() -> bool needs { marrow.WorldRead } {
         return w.game_time%4i64 == 0i64
     }
     true
+}
+
+test "queued actions have per-player and aggregate bounds and never retain polls" {
+    let q = Vec.new<MenuRequest>()
+    let r = MenuRequest {sender:1u32,hi:1u64,lo:2u64,dim:0i32,x:0i32,y:0i32,z:0i32,tick:1u64,bytes:[0u8;22]}
+    enqueue_action(mut q,r)
+    assert q.len() == 0u64
+    r.bytes[0] = 1u8
+    for i in 0u64..10u64 { enqueue_action(mut q,r) }
+    assert q.len() == 8u64
+    for j in 2u32..130u32 { r.sender = j; enqueue_action(mut q,r) }
+    assert q.len() == 128u64
 }

@@ -1,0 +1,218 @@
+namespace dyson_cube_marrow
+
+// A 64-byte legacy record can be followed by one canonical patch. Store it
+// with the slot, never as an independently committed count or transient ID.
+priv fn rail_patch_len(b: [u8]) -> u64 { wire.get_u16_le(b,42u64).to_u64() }
+priv fn clear_rail_item(mut b: [u8]) {
+    for j in 40u64..48u64 { b[j] = 0u8 }
+}
+priv fn save_rail(at: u64,b: [u8]) -> bool needs { marrow.Save } {
+    let n = rail_patch_len(b)
+    if n > 4096u64 || b.len() < 64u64+n || (b[40] == 0u8 && n != 0u64) { return false }
+    marrow.Save.save_blob(rail_key(at),b[0u64..64u64+n])
+}
+priv fn cargo_patch_supported(raw: [u8]) -> bool {
+    let .Some(patch) = component.decode_patch(raw) else { return false }
+    !patch.has_key("minecraft:max_stack_size") &&
+    !patch.has_key("dysoncubeproject:sphere_component_beam") &&
+    !patch.has_key("dysoncubeproject:sphere_component_solar_sail")
+}
+priv fn rail_meta(b: [u8]) -> Option<u32> needs { marrow.WorldRead, marrow.WorldWrite } {
+    let n = rail_patch_len(b)
+    if n == 0u64 { return .Some(0u32) }
+    if n <= 12u64 || n > 4096u64 || b.len() < 64u64+n { return .None }
+    let patch = b[64u64..64u64+n]
+    let meta = marrow.WorldWrite.component_merge(0u32,patch)
+    if !checked_patch(meta,patch) { return .None }
+    .Some(meta)
+}
+priv fn matches_rail(b: [u8],meta: u32) -> bool needs { marrow.WorldRead } {
+    let n = rail_patch_len(b)
+    if n == 0u64 { return meta == 0u32 }
+    checked_patch(meta,b[64u64..64u64+n])
+}
+priv fn set_rail_meta(mut b: [u8],meta: u32) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if meta == 0u32 {
+        for i in 42u64..48u64 { b[i] = 0u8 }
+        return true
+    }
+    if b.len() < 4160u64 { return false }
+    let length = marrow.WorldRead.component_export(meta,mut b[64u64..4160u64])
+    if length <= 12i64 || length > 4096i64 { return false }
+    let raw = b[64u64..64u64+length.to_u64()]
+    if !checked_patch(meta,raw) || !cargo_patch_supported(raw) { return false }
+    let restored = marrow.WorldWrite.component_merge(0u32,raw)
+    if !checked_patch(restored,raw) { return false }
+    let hash = std.hash.xxh64(raw,0u64).to_u32()
+    wire.put_u16_le(mut b,42u64,length.to_u16())
+    wire.put_u32_le(mut b,44u64,hash)
+    true
+}
+priv fn component_io(mut b: [u8],r: marrow.PortIoRequest,c: Rules) -> i64 needs { marrow.WorldRead, marrow.WorldWrite } {
+    if r.domain != marrow.PORT_DOMAIN_ITEM { return rail_io(mut b,r,c) }
+    if b[40] > 0u8 && !matches_rail(b,r.meta_id) { return 0i64 }
+    let plain = r.clone()
+    plain.meta_id = 0u32
+    if b[40] == 0u8 && r.meta_id != 0u32 {
+        let copy: [u8; 4160] = [0u8; 4160]
+        if !set_rail_meta(mut copy,r.meta_id) { return 0i64 }
+        let n = rail_io(mut b,plain,c)
+        if n > 0i64 && !r.simulate {
+            for i in 42u64..48u64 { b[i] = copy[i] }
+            for i in 64u64..(64u64+rail_patch_len(copy)) { b[i] = copy[i] }
+        }
+        return n
+    }
+    rail_io(mut b,plain,c)
+}
+
+priv fn held_rail_kind(held: [u8]) -> u8 {
+    if held[25] < 5u8 { return held[25] }
+    if held[27] == 0u8 || held_max(held) != 64u8 { return 0u8 }
+    for k in 1u8..5u8 {
+        if held_hash(held) == prim.id_hash_full(rail_id(k)) { return k }
+    }
+    0u8
+}
+test "component cargo quick move split deposit and pickup preserve distinct stacks" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d {x:4.0f64,y:60.0f64,z:4.0f64})
+    let v = marrow.player_vitals_empty()
+    v.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(sim,1u32,.Some(v))
+    let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let meta = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{tier:12}")
+        let hash = prim.id_hash_full(rail_id(2u8))
+        let stack = marrow.StackHandle {key:resource.key_from_bits(hash),amount:9i64,aux_val:meta.to_u64()}
+        assert marrow.WorldWrite.set_player_slot(1u32,0u16,stack)
+        assert quick_move(1u32,8u64,m,4u8)
+        stack.aux_val = 0u64
+        assert marrow.WorldWrite.set_player_slot(1u32,1u16,stack)
+        assert !quick_move(1u32,8u64,m,5u8)
+        let .Some(empty) = held_read(1u64,2u64) else { assert false; return }
+        assert cursor_click(1u32,m,8u64,7u32,77u8,empty)
+        let .Some(held) = held_read(1u64,2u64) else { assert false; return }
+        assert held[24] == 5u8 && held_rail_kind(held) == 2u8
+        let .Some(split) = read_rail(8u64,m) else { assert false; return }
+        assert split[40] == 4u8 && matches_rail(split,meta)
+        assert cursor_click(1u32,m,8u64,7u32,40u8,held)
+        assert quick_move(1u32,8u64,m,3u8)
+        let out = marrow.WorldRead.player_slot_get(1u32,8u16)
+        assert out.amount == 9i64 && out.key.bits == hash && matches_rail(split,out.aux_val.to_u32())
+        assert marrow.WorldRead.player_slot_get(1u32,1u16).amount == 9i64
+        let .Some(after) = read_rail(8u64,m) else { assert false; return }
+        assert after[40] == 0u8 && rail_patch_len(after) == 0u64
+        assert hotbar_swap(1u32,m,8u64,0u8,8u8)
+        let .Some(swapped) = read_rail(8u64,m) else { assert false; return }
+        assert swapped[40] == 9u8 && matches_rail(swapped,meta)
+        assert hotbar_swap(1u32,m,8u64,0u8,1u8)
+        assert matches_rail(split,marrow.WorldRead.player_slot_get(1u32,1u16).aux_val.to_u32())
+    }
+}
+test "rail component bytes survive a fresh host and reject mismatched extraction and corruption" {
+    let first = marrow.sim_new()
+    let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:1u64,lo:2u64}
+    let raw: [u8;4160] = [0u8;4160]
+    let size = 0i64
+    provide { marrow.SimHost(first) } {
+        assert reset_rail(8u64,m)
+        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        let r = marrow.port_io_request_empty()
+        r.op = marrow.PORT_IO_OP_INSERT
+        r.amount = 13i64
+        r.resource_hash = prim.id_hash_full(rail_id(3u8))
+        r.meta_id = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{tier:3}")
+        r.simulate = true
+        assert component_io(mut b,r,defaults()) == 13i64 && b[40] == 0u8 && rail_patch_len(b) == 0u64
+        r.simulate = false
+        assert component_io(mut b,r,defaults()) == 13i64
+        assert save_rail(8u64,b)
+        size = marrow.Save.load_blob(rail_key(8u64),mut raw)
+        assert size > 76i64 && size == 64i64+rail_patch_len(b).to_i64()
+    }
+    marrow.sim_close(move first)
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        let other = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{tier:99}")
+        assert marrow.Save.save_blob(rail_key(8u64),raw[0u64..size.to_u64()])
+        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        let .Some(meta) = rail_meta(b) else { assert false; return }
+        assert meta != other && meta != 0u32 && matches_rail(b,meta)
+        let r = marrow.port_io_request_empty()
+        r.op = marrow.PORT_IO_OP_EXTRACT
+        r.amount = 13i64
+        r.resource_hash = prim.id_hash_full(rail_id(3u8))
+        r.meta_id = other
+        assert component_io(mut b,r,defaults()) == 0i64 && b[40] == 13u8
+        r.meta_id = meta
+        r.simulate = false
+        assert component_io(mut b,r,defaults()) == 13i64 && rail_patch_len(b) == 0u64
+        assert recover_cargo(8u64,m)
+        let drops = marrow.sim_dropped_items_ex(sim)
+        assert drops.len() > 0u64 && drops[0].stack.aux_val == meta.to_u64()
+        raw[64] = raw[64] ^ 1u8
+        assert marrow.Save.save_blob(rail_key(8u64),raw[0u64..size.to_u64()])
+        assert read_rail(8u64,m) is .None
+    }
+}
+test "menu validates both patches and rejects malformed lengths before replacing icons" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        let p: [u8;8252] = [0u8;8252]
+        let panel = blank_panel()
+        panel.token = 7u64
+        p[0] = 1u8
+        p[4] = 65u8
+        p[6] = 8u8
+        p[7] = 2u8
+        p[12] = 1u8
+        p[28] = 1u8
+        p[40] = 3u8
+        p[41] = 5u8
+        p[42] = 7u8
+        p[50] = 7u8
+        let h = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{tier:9}")
+        let c = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{tier:3}")
+        let a = marrow.WorldRead.component_export(h,mut p[58u64..4154u64])
+        assert a > 12i64
+        let offset = 58u64+a.to_u64()
+        let b = marrow.WorldRead.component_export(c,mut p[offset..offset+4096u64])
+        assert b > 12i64
+        let end = offset+b.to_u64()
+        wire.put_u16_le(mut p,end,b.to_u16())
+        assert receive_items(mut panel,mut p[0u64..end+2u64])
+        assert panel.held_meta != 0u32 && panel.cargo_meta != 0u32 && panel.cargo_meta != panel.held_meta
+        let old = panel.cargo_meta
+        p[4] = 65u8
+        wire.put_u16_le(mut p,end,65535u16)
+        assert !receive_items(mut panel,mut p[0u64..end+2u64])
+        assert panel.cargo_meta == old
+    }
+}
+
+// Native mirror handles and re-interned component IDs can differ even for
+// identical patches. When merging, still address the resident stack by its ID.
+priv fn equivalent_meta(id: u64,other: u32) -> bool needs { marrow.WorldRead } {
+    if id >= 4294967295u64 || other == 4294967295u32 { return false }
+    if id == other.to_u64() { return true }
+    if id == 0u64 || other == 0u32 { return false }
+    let raw: [u8;4096] = [0u8;4096]
+    let n = marrow.WorldRead.component_read(other,0u64,mut raw)
+    if n <= 12i64 || n > 4096i64 { return false }
+    checked_patch(id.to_u32(),raw[0u64..n.to_u64()])
+}
+
+test "custom stack limits and attachment tombstones cannot be flattened to component defaults" {
+    let keys: [str;3] = ["minecraft:max_stack_size","dysoncubeproject:sphere_component_solar_sail","dysoncubeproject:sphere_component_beam"]
+    for i in 0u64..3u64 {
+        let patch = component.ComponentPatch { entries:Vec.new<component.ComponentEntry>() }
+        patch.entries.push(component.ComponentEntry.removed(keys[i]))
+        let bytes = component.encode_patch(patch)
+        assert bytes.len() > 12u64 && !cargo_patch_supported(bytes.view_of())
+    }
+}
