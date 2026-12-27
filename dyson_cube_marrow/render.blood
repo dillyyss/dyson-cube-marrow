@@ -22,10 +22,11 @@ priv struct Scene {
     pub textures: [u32; 6]
     pub epoch: u64
     pub attempted: bool
+    pub preview: u32
     pub panel: Panel
 }
 priv fn new_scene() -> Scene {
-    Scene { slots:[idle_motion(); 128],meshes:[0u32; 6],textures:[0u32; 6],epoch:0u64,attempted:false,panel:blank_panel() }
+    Scene { slots:[idle_motion(); 128],meshes:[0u32; 6],textures:[0u32; 6],epoch:0u64,attempted:false,preview:0u32,panel:blank_panel() }
 }
 priv fn advance_pose(mut v: Motion,w: marrow.WorldInfo) {
     let angle: f32 = solar_phase(w.day_time)*360.0f32
@@ -156,6 +157,7 @@ pub fn on_world_render_instanced() -> u32 needs { marrow.Core, marrow.WorldRead,
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return 0u32 }
     defer marrow.state_release<Scene>(move lease)
     let cam = marrow.Gpu.camera_pose()
+    preview_controller(mut lease.value)
     let epoch: u64 = marrow.WorldRead.appearance_epoch()
     if lease.value.epoch != epoch { release_parts(mut lease.value); lease.value.epoch = epoch }
     let count: u32 = 0u32

@@ -15,6 +15,18 @@ try {
     if ($LASTEXITCODE) { throw 'Compile failed' }
     marrow inspect build/dyson-machines.clot --content
     if ($LASTEXITCODE) { throw 'Inspection failed' }
+    # Verify both compiled modules made it into the local clot byte for byte.
+    $binary = [Text.Encoding]::GetEncoding(28591)
+    $clot = $binary.GetString([IO.File]::ReadAllBytes((Resolve-Path 'build/dyson-machines.clot')))
+    foreach ($stage in 'vert','frag') {
+        $name = "hologram.$stage.bin"
+        $bytes = [IO.File]::ReadAllBytes((Resolve-Path "dyson_cube_marrow/assets/dysoncubeproject/data/$name"))
+        if ($bytes.Length -gt 16384 -or [BitConverter]::ToUInt32($bytes,0) -ne 0x07230203 -or
+            $clot.IndexOf($binary.GetString($bytes),[StringComparison]::Ordinal) -lt 0) {
+            throw "Missing or invalid SPIR-V module $name"
+        }
+        Write-Output "verified $name"
+    }
 } finally {
     $env:Path = $previousPath
     $env:MARROW_SDK = $previousSdk

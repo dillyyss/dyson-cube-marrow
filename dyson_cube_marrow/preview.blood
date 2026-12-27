@@ -1,0 +1,85 @@
+namespace dyson_cube_marrow
+
+priv fn preview_material() -> u32 needs { marrow.Gpu, marrow.Assets } {
+    let vs: [u8; 16384] = [0u8; 16384]
+    let fs: [u8; 16384] = [0u8; 16384]
+    let a = marrow.Assets.read_asset(prim.id_hash_full("assets/dysoncubeproject/data/hologram.vert.bin"),mut vs)
+    let b = marrow.Assets.read_asset(prim.id_hash_full("assets/dysoncubeproject/data/hologram.frag.bin"),mut fs)
+    if a < 20i64 || b < 20i64 || a > 16384i64 || b > 16384i64 { return 0u32 }
+    let desc = marrow.encode_material_desc(3u8,1u8,6u8,false,true,false,1u8,0u32)
+    marrow.Gpu.material_create(desc,vs[0u64..a.to_u64()],fs[0u64..b.to_u64()])
+}
+
+priv fn preview_box(lo: math.V3,hi: math.V3,seconds: f32,valid: bool,inner: bool) -> [u8; 192] {
+    let p: [u8; 192] = [0u8; 192]
+    let tint: u32 = if !inner { 0xd8ffffffu32 } else if valid { 0xf2ffff59u32 } else { 0xf23f59ffu32 }
+    let state: f32 = if valid { 1.0f32 } else { 0.0f32 }
+    for i in 0u64..8u64 {
+        let o = i*24u64
+        let x = if (i & 1u64) == 0u64 { lo.x } else { hi.x }
+        let y = if (i & 2u64) == 0u64 { lo.y } else { hi.y }
+        let z = if (i & 4u64) == 0u64 { lo.z } else { hi.z }
+        wire.put_u32_le(mut p,o,x.to_bits())
+        wire.put_u32_le(mut p,o+4u64,y.to_bits())
+        wire.put_u32_le(mut p,o+8u64,z.to_bits())
+        wire.put_u32_le(mut p,o+12u64,seconds.to_bits())
+        wire.put_u32_le(mut p,o+16u64,state.to_bits())
+        wire.put_u32_le(mut p,o+20u64,tint)
+    }
+    p
+}
+
+priv fn preview_controller(mut scene: Scene) needs { marrow.Gpu, marrow.Assets, marrow.WorldRead } {
+    let id = marrow.LOCAL_PLAYER_ID
+    let .Some(v) = marrow.WorldRead.player_vitals(id) else { return }
+    if v.target_kind != marrow.TARGET_BLOCK { return }
+    let selected = marrow.WorldRead.player_selected_slot(id.to_u64())
+    let rail = prim.id_hash_full("dysoncubeproject:em_railejector_controller")
+    let lens = prim.id_hash_full("dysoncubeproject:ray_receiver_controller")
+    let key = if selected < 9u32 { marrow.WorldRead.player_slot_get(id,selected.to_u16()).key.bits } else { 0u64 }
+    if key != rail && key != lens { key = marrow.WorldRead.player_slot_get(id,40u16).key.bits }
+    if key != rail && key != lens { return }
+    let ray = key == lens
+    let x = v.target_bx
+    let y = v.target_by
+    let z = v.target_bz
+    let face = v.target_face
+    if face == prim.FACE_DOWN { y -= 1i32 }
+    else if face == prim.FACE_UP { y += 1i32 }
+    else if face == prim.FACE_WEST { x -= 1i32 }
+    else if face == prim.FACE_EAST { x += 1i32 }
+    else if face == prim.FACE_NORTH { z -= 1i32 }
+    else if face == prim.FACE_SOUTH { z += 1i32 }
+    else { return }
+    let dim = marrow.WorldRead.player_dim(id)
+    let .Some(w) = marrow.WorldRead.world_info(dim) else { return }
+    if scene.preview == 0u32 { scene.preview = preview_material() }
+    if scene.preview == 0u32 { return }
+    let valid = placement_clear(ray,dim,x,y,z)
+    let seconds = (w.game_time%100000i64).to_f32()/20.0f32
+    let cam = marrow.Gpu.camera_pose()
+    let a = (x.to_f64()-cam.x).to_f32()
+    let b = (y.to_f64()-cam.y).to_f32()
+    let c = (z.to_f64()-cam.z).to_f32()
+    let h = if ray { 6.0f32 } else { 3.0f32 }
+    let idx: [u32; 36] = [
+        0u32,1u32,5u32,0u32,5u32,4u32,2u32,6u32,7u32,2u32,7u32,3u32,
+        0u32,2u32,3u32,0u32,3u32,1u32,4u32,5u32,7u32,4u32,7u32,6u32,
+        0u32,4u32,6u32,0u32,6u32,2u32,1u32,3u32,7u32,1u32,7u32,5u32]
+    let shell = preview_box(vec(a-1.0f32,b+0.001f32,c-1.0f32),vec(a+2.0f32,b+h,c+2.0f32),seconds,valid,false)
+    let core = preview_box(vec(a+0.002f32,b+0.002f32,c+0.002f32),vec(a+0.998f32,b+0.998f32,c+0.998f32),seconds,valid,true)
+    let _: bool = marrow.Gpu.vfx_draw(scene.preview,0u32,shell,idx)
+    let _: bool = marrow.Gpu.vfx_draw(scene.preview,0u32,core,idx)
+}
+
+test "preview corners, timing and placement tints" {
+    let lo = vec(-1.0f32,0.001f32,-1.0f32)
+    let hi = vec(2.0f32,6.0f32,2.0f32)
+    let p = preview_box(lo,hi,42.0f32,true,false)
+    assert wire.get_u32_le(p,0u64) == lo.x.to_bits()
+    assert wire.get_u32_le(p,172u64) == hi.y.to_bits()
+    assert wire.get_u32_le(p,180u64) == 42.0f32.to_bits()
+    assert p[191] == 216u8
+    let q = preview_box(lo,hi,0.0f32,false,true)
+    assert q[20] == 255u8 && q[21] == 89u8 && q[22] == 63u8 && q[23] == 242u8
+}
