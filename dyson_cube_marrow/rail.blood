@@ -26,8 +26,21 @@ priv fn rail_id(kind: u8) -> str {
     ""
 }
 priv fn rail_io(mut b: [u8],r: marrow.PortIoRequest,c: Rules) -> i64 {
-    if r.op != marrow.PORT_IO_OP_INSERT || r.meta_id != 0u32 || r.amount <= 0i64 ||
+    if r.meta_id != 0u32 || r.amount <= 0i64 ||
         (r.slot_start != 0u32 && r.slot_start != marrow.PORT_IO_SLOT_ANY) { return 0i64 }
+    // The down-facing capability returns InventoryComponent directly. Its
+    // extractItem delegates to ItemStackHandler independently of the input filter.
+    if r.op == marrow.PORT_IO_OP_EXTRACT {
+        if r.domain != marrow.PORT_DOMAIN_ITEM || b[40] == 0u8 || b[41] == 0u8 || b[41] > 4u8 { return 0i64 }
+        if r.resource_hash != prim.id_hash_full(rail_id(b[41])) { return 0i64 }
+        let n = std.num.min(r.amount,b[40].to_i64())
+        if !r.simulate {
+            b[40] -= n.to_u8()
+            if b[40] == 0u8 { b[41] = 0u8 }
+        }
+        return n
+    }
+    if r.op != marrow.PORT_IO_OP_INSERT { return 0i64 }
     if r.domain == marrow.PORT_DOMAIN_ENERGY {
         if r.resource_hash != content.CanonicalKey.energy("marrow","fe").id_hash { return 0i64 }
         let stored: u32 = wire.get_u32_le(b,20u64)
@@ -192,4 +205,29 @@ test "failed sphere update restores launch cargo, charge, energy and timing" {
         let .Some(s) = load_sphere(m.hi,m.lo) else { assert false; return }
         assert s.beams == 1u32
     }
+}
+
+test "ejector extraction cannot drain power, mismatched cargo or another slot" {
+    let b: [u8; 64] = [0u8; 64]
+    b[40] = 17u8
+    b[41] = 3u8
+    wire.put_u32_le(mut b,20u64,7000u32)
+    let r = marrow.port_io_request_empty()
+    r.op = marrow.PORT_IO_OP_EXTRACT
+    r.amount = 90i64
+    r.resource_hash = prim.id_hash_full(rail_id(2u8))
+    assert rail_io(mut b,r,defaults()) == 0i64
+    r.resource_hash = prim.id_hash_full(rail_id(3u8))
+    r.domain = marrow.PORT_DOMAIN_ENERGY
+    assert rail_io(mut b,r,defaults()) == 0i64
+    r.domain = marrow.PORT_DOMAIN_ITEM
+    r.slot_start = 1u32
+    assert rail_io(mut b,r,defaults()) == 0i64
+    r.slot_start = marrow.PORT_IO_SLOT_ANY
+    r.meta_id = 1u32
+    assert rail_io(mut b,r,defaults()) == 0i64
+    r.meta_id = 0u32
+    assert rail_io(mut b,r,defaults()) == 17i64
+    assert b[40] == 0u8 && b[41] == 0u8 && wire.get_u32_le(b,20u64) == 7000u32
+    assert rail_io(mut b,r,defaults()) == 0i64
 }

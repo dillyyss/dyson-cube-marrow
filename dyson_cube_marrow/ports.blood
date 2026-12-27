@@ -3,7 +3,7 @@ namespace dyson_cube_marrow
 priv fn machine_port(m: Machine,domain: u64,cap: i64,upper: bool) -> bool needs { marrow.WorldWrite } {
     let face: u8 = if upper { prim.FACE_NONE } else { prim.FACE_DOWN }
     let y: i32 = if upper { m.y+1i32 } else { m.y }
-    let access: u8 = if m.receiver { marrow.PORT_ACCESS_EXTRACT } else { marrow.PORT_ACCESS_INSERT }
+    let access: u8 = if m.receiver { marrow.PORT_ACCESS_EXTRACT } else if domain == marrow.PORT_DOMAIN_ITEM && !upper { marrow.PORT_ACCESS_BOTH } else { marrow.PORT_ACCESS_INSERT }
     if marrow.WorldWrite.port_set_flags(m.dim,m.x,y,m.z,face,domain,marrow.PORT_FLAG_DYNAMIC) { return true }
     if !marrow.WorldWrite.port_register(m.dim,m.x,y,m.z,face,domain,access,cap) { return false }
     if marrow.WorldWrite.port_set_flags(m.dim,m.x,y,m.z,face,domain,marrow.PORT_FLAG_DYNAMIC) { return true }
@@ -103,6 +103,27 @@ test "server port request, saved progress, roof interruption and controller remo
     provide { marrow.SimHost(sim) } { assert on_port_io() }
     let .Some(reply) = marrow.sim_take_port_io_reply(sim) else { assert false; return }
     assert reply.amount_or_total == 2i64
+    r.op = marrow.PORT_IO_OP_EXTRACT
+    r.simulate = true
+    marrow.sim_set_port_io_request(sim,.Some(r))
+    provide { marrow.SimHost(sim) } { assert on_port_io() }
+    let .Some(probe) = marrow.sim_take_port_io_reply(sim) else { assert false; return }
+    assert probe.amount_or_total == 2i64
+    r.simulate = false
+    r.amount = 1i64
+    marrow.sim_set_port_io_request(sim,.Some(r))
+    provide { marrow.SimHost(sim) } { assert on_port_io() }
+    let .Some(pull) = marrow.sim_take_port_io_reply(sim) else { assert false; return }
+    assert pull.amount_or_total == 1i64
+    provide { marrow.SimHost(sim) } {
+        let .Some(after_pull) = read_rail(8u64,m) else { assert false; return }
+        assert after_pull[40] == 1u8
+    }
+    r.op = marrow.PORT_IO_OP_INSERT
+    marrow.sim_set_port_io_request(sim,.Some(r))
+    provide { marrow.SimHost(sim) } { assert on_port_io() }
+    let .Some(put) = marrow.sim_take_port_io_reply(sim) else { assert false; return }
+    assert put.amount_or_total == 1i64
     marrow.sim_set_port_io_request(sim,.None)
     provide { marrow.SimHost(sim) } {
         assert on_server_tick() == 1u64

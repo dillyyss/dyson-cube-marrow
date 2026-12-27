@@ -22,6 +22,8 @@ priv struct Scene {
     pub slots: [Motion; 128]
     pub meshes: [u32; 6]
     pub textures: [u32; 6]
+    pub world_epoch: u64
+    pub dim_epoch: u64
     pub epoch: u64
     pub attempted: bool
     pub electric: u32
@@ -31,7 +33,7 @@ priv struct Scene {
     pub panel: Panel
 }
 priv fn new_scene() -> Scene {
-    Scene { slots:[idle_motion(); 128],meshes:[0u32; 6],textures:[0u32; 6],epoch:0u64,attempted:false,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
+    Scene { slots:[idle_motion(); 128],meshes:[0u32; 6],textures:[0u32; 6],world_epoch:0u64,dim_epoch:0u64,epoch:0u64,attempted:false,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
 }
 priv fn advance_pose(mut v: Motion,w: marrow.WorldInfo) {
     let angle: f32 = solar_phase(w.day_time)*360.0f32
@@ -86,6 +88,7 @@ priv fn visible_machine(v: Motion,dim: i32) -> bool needs { marrow.WorldRead } {
 priv fn client_motion() needs { marrow.Ui, marrow.Core, marrow.WorldRead, marrow.Net } {
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
+    refresh_identity(mut lease.value,marrow.WorldRead.world_identity())
     let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
     let world: Option<marrow.WorldInfo> = marrow.WorldRead.world_info(dim)
     let day_cycle: bool = overworld(dim)
@@ -172,6 +175,7 @@ priv fn release_parts(mut scene: Scene) needs { marrow.Gpu } {
 pub fn on_world_render_instanced() -> u32 needs { marrow.Ui, marrow.Core, marrow.WorldRead, marrow.Gpu, marrow.Assets } {
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return 0u32 }
     defer marrow.state_release<Scene>(move lease)
+    refresh_identity(mut lease.value,marrow.WorldRead.world_identity())
     let cam = marrow.Gpu.camera_pose()
     preview_controller(mut lease.value)
     let epoch: u64 = marrow.WorldRead.appearance_epoch()
@@ -212,4 +216,38 @@ test "gun rain tracking, receiver mount and lens pivot" {
     assert std.f32.abs(t.x+pivot.x-0.5f32) < 0.0001f32
     assert std.f32.abs(t.y+pivot.y-4.55f32) < 0.0001f32
     assert std.f32.abs(t.z+pivot.z-1.0f32) < 0.0001f32
+}
+
+// ClientLevel can change while the numeric dimension stays the same.
+// Keep allocated GPU handles separate from transient machine and menu state.
+priv fn refresh_identity(mut scene: Scene,id: marrow.WorldIdentity) {
+    if scene.world_epoch == id.world_epoch && scene.dim_epoch == id.dim_epoch { return }
+    scene.world_epoch = id.world_epoch
+    scene.dim_epoch = id.dim_epoch
+    scene.panel = blank_panel()
+    scene.jitter = 0u64
+    for i in 0u64..128u64 { scene.slots[i] = idle_motion() }
+}
+
+test "client level and world changes invalidate pending actions and effects without losing mesh handles" {
+    let scene = new_scene()
+    let id = marrow.world_identity_empty()
+    id.world_epoch = 23u64
+    id.dim_epoch = 9u64
+    refresh_identity(mut scene,id)
+    scene.panel.pending = 153u8
+    scene.panel.token = 99u64
+    scene.slots[127].kind = 1u8
+    scene.slots[127].shot = 345u64
+    scene.meshes[0] = 100u32
+    refresh_identity(mut scene,id)
+    assert scene.panel.pending == 153u8 && scene.slots[127].shot == 345u64
+    id.dim_epoch += 1u64
+    refresh_identity(mut scene,id)
+    assert scene.panel.pending == 0u8 && scene.panel.token == 0u64
+    assert scene.slots[127].kind == 0u8 && scene.slots[127].shot == 0u64
+    scene.slots[0].kind = 2u8
+    id.world_epoch += 1u64
+    refresh_identity(mut scene,id)
+    assert scene.slots[0].kind == 0u8 && scene.meshes[0] == 100u32
 }

@@ -7,14 +7,14 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | Config | config | Server rules. Check extreme integer combinations and invalid settings. |
 | DCPAttachments | lib, rail | Plain component values mapped by item identity. Arbitrary attachment overrides remain unsupported. |
 | DCPContent | items | Component items, controllers, structure, sounds and tab. Verify live registry data. |
-| DysonCubeProject | lifecycle, commands, awards, power, ports | Tick ordering, grants and commands. Detached records and operator broadcast remain open. |
+| DysonCubeProject | lifecycle, commands, awards, power, ports | Tick ordering, grants and commands. Detached generation and suggestions use catalog.blood. Operator feedback broadcast remains open. |
 | DefaultMultiblockControllerBlock | structure, lifecycle, menu | Placement, binding, removal, and validated interaction. Fixed directory size. |
 | EMRailEjectorControllerBlock | structure, collision | Controller shape and installation. Compare live shape selection. |
 | MultiblockStructureBlock | lifecycle, collision | Split collision, child picking, removal. Check empty shape handling. |
 | RayReceiverControllerBlock | structure, collision | Tall placement and shapes. Check live selection. |
-| EMRailEjectorBlockEntity | rail, tracking, ports, menu | Progress, cargo and launch. Component overrides and exact drops remain open. |
+| EMRailEjectorBlockEntity | rail, tracking, ports, menu | Progress, cargo, bottom extraction and launch rollback. Component overrides and exact drops remain open. |
 | MultiblockStructureBlockEntity | lifecycle, menu, ports | Child forwarding. Break overlay forwarding remains open. |
-| RayReceiverBlockEntity | power, tracking, ports, sound | Sky, rain, FE output, tracking and client timing. Custom dimensions and transfer failure handling remain open. |
+| RayReceiverBlockEntity | power, tracking, ports, sound | Sky, rain, migrated FE balances, partial output refunds, tracking and client timing. Custom dimensions and transfer failure handling remain open. |
 | ClientSetup | render, preview, screen | Client hooks. Resource reload and host timing require comparison. |
 | DCPExtraModels | render, pending-models | Six parts. Projectile model needs block/cannon, absent in both source and release. |
 | DCPRenderTypes | preview, launch | Alpha blending, double-sided geometry and color writes. Check live reverse depth and sorting. |
@@ -37,8 +37,8 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | ClientSubscribeSphereMessage | menu, persistence | Validated session and sender. Server resolves the ID instead of accepting arbitrary IDs. |
 | DysonSphereSyncMessage | menu | Four-tick refresh and initial snapshot scoped to the viewer. No unrelated sphere or subscriber records. |
 | NumberUtils | screen | Grouping, ratios and suffixes. JVM locale-specific separators remain open. |
-| ClientDysonSphere | screen | Current authorized menu only. No global client copy of private records. |
-| DysonSphereProgressSavedData | persistence, commands | World UUID records and named operator records. Detached enumeration remains open. |
+| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. No global client copy of private records. |
+| DysonSphereProgressSavedData | persistence, commands | Indexed UUID and named operator records. Legacy detached records need a new reference to become enumerable. |
 | DysonSphereStructure | lib, power | Counts, generation and consumption. Extreme integer behavior needs further comparison. |
 
 ## Multiplayer checks for a local game

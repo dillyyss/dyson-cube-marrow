@@ -22,10 +22,11 @@ priv fn valid_panel(p: [u8]) -> bool {
     if p[4] == 2u8 { return p[5] == 0u8 && p[6] == 0u8 && p[7] == 0u8 }
     p[4] == 1u8 && p[5] < 120u8 && p[6] <= 64u8 && p[7] <= 4u8 && (p[6] == 0u8) == (p[7] == 0u8)
 }
-priv fn poll_panel() needs { marrow.Core, marrow.Ui, marrow.Net } {
+priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Net } {
     let active: bool = marrow.Ui.gui_screen_id() == MACHINE_SCREEN.to_u32()
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
+    refresh_identity(mut lease.value,marrow.WorldRead.world_identity())
     let buf: [u8; 59] = [0u8; 59]
     if !active { lease.value.panel = blank_panel() }
     if active && lease.value.panel.token == 0u64 { lease.value.panel.token = std.num.max(1u64,marrow.Core.wall_time_ns()) }
@@ -135,6 +136,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
     if marrow.Ui.gui_screen_id() != MACHINE_SCREEN.to_u32() { return }
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
+    refresh_identity(mut lease.value,marrow.WorldRead.world_identity())
     let p: [u8; 50] = lease.value.panel.packet.clone()
     if !valid_panel(p) { return }
     marrow.Ui.capture_mouse()
