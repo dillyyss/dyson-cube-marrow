@@ -133,23 +133,55 @@ test "filter, dry runs, warmup, cooldown and actual beam launch" {
     assert wire.get_u32_le(b,20u64) == 395200u32
 }
 
-// Reserve the complete stack before enqueueing. A rejected command restores
-// the record and keeps its directory slot for the next loaded tick.
-priv fn recover_cargo(at: u64,m: Machine) -> bool needs { marrow.Save, marrow.WorldWrite } {
+// Minecraft 1.21.1 Containers.dropItem uses a common spawn position and
+// independent triangular velocities. The level RNG is not exposed by Marrow.
+priv fn drop_bits(mut state: [u64; 1],bits: u64) -> u64 {
+    state[0] = state[0].wrapping_mul(25214903917u64).wrapping_add(11u64) & 281474976710655u64
+    state[0] >> (48u64-bits)
+}
+priv fn drop_unit(mut state: [u64; 1]) -> f64 {
+    let hi = drop_bits(mut state,26u64)
+    let lo = drop_bits(mut state,27u64)
+    ((hi << 27u64)+lo).to_f64()/9007199254740992.0f64
+}
+priv fn drop_speed(mut state: [u64; 1]) -> f64 {
+    let a = drop_unit(mut state)
+    let b = drop_unit(mut state)
+    (a-b)*0.11485000171139836f64
+}
+priv fn drop_count(mut state: [u64; 1],remaining: u8) -> u8 {
+    loop {
+        let r = drop_bits(mut state,31u64)
+        if r-r%21u64+20u64 < 2147483648u64 { return std.num.min(remaining,10u8+(r%21u64).to_u8()) }
+    }
+}
+priv fn recover_cargo(at: u64,m: Machine) -> bool needs { marrow.Core, marrow.Save, marrow.WorldWrite } {
     let .Some(b) = read_rail(at,m) else { return false }
     if b[40] == 0u8 { return true }
-    let cleared: [u8; 64] = b.clone()
-    cleared[40] = 0u8
-    cleared[41] = 0u8
-    if !marrow.Save.save_blob(rail_key(at),cleared) { return false }
-    let stack: marrow.StackHandle = marrow.StackHandle {
-        key: resource.key_from_bits(prim.id_hash_full(rail_id(b[41]))), amount: b[40].to_i64(), aux_val: 0u64
+    let state = [(marrow.Core.wall_time_ns() ^ rail_key(at) ^ 25214903917u64) & 281474976710655u64]
+    let x = m.x.to_f64()+drop_unit(mut state)*0.75f64+0.125f64
+    let y = m.y.to_f64()+drop_unit(mut state)*0.75f64
+    let z = m.z.to_f64()+drop_unit(mut state)*0.75f64+0.125f64
+    let pos = marrow.Vec3d { x:x,y:y,z:z }
+    while b[40] > 0u8 {
+        let n = drop_count(mut state,b[40])
+        let remainder = b.clone()
+        remainder[40] -= n
+        if remainder[40] == 0u8 { remainder[41] = 0u8 }
+        if !marrow.Save.save_blob(rail_key(at),remainder) { return false }
+        let stack = marrow.StackHandle { key:resource.key_from_bits(prim.id_hash_full(rail_id(b[41]))),amount:n.to_i64(),aux_val:0u64 }
+        let dx = drop_speed(mut state)
+        let dy = drop_speed(mut state)+0.2f64
+        let dz = drop_speed(mut state)
+        let vel = marrow.Vec3d { x:dx,y:dy,z:dz }
+        if !marrow.WorldWrite.drop_item_ex(m.dim,pos,vel,stack,0i32) {
+            // Earlier accepted fragments have already been deducted.
+            let _ = marrow.Save.save_blob(rail_key(at),b)
+            return false
+        }
+        b = remainder
     }
-    let pos: marrow.Vec3d = marrow.Vec3d { x: m.x.to_f64()+0.5f64,y: m.y.to_f64()+0.5f64,z: m.z.to_f64()+0.5f64 }
-    let vel: marrow.Vec3d = marrow.Vec3d { x: 0.0f64,y: 0.0f64,z: 0.0f64 }
-    if marrow.WorldWrite.drop_item_ex(m.dim,pos,vel,stack,-1i32) { return true }
-    let _: bool = marrow.Save.save_blob(rail_key(at),b)
-    false
+    true
 }
 
 test "rejected drop retains cargo and successful retry clears it once" {
@@ -171,6 +203,21 @@ test "rejected drop retains cargo and successful retry clears it once" {
         assert done[40] == 0u8 && done[41] == 0u8
         assert recover_cargo(8u64,m)
     }
+    let drops = marrow.sim_dropped_items_ex(sim)
+    assert drops.len() >= 3u64 && drops.len() <= 7u64
+    let total = 0i64
+    for i in 0u64..drops.len() {
+        let d = drops[i].clone()
+        assert d.stack.amount > 0i64 && d.stack.amount <= 30i64
+        if i+1u64 < drops.len() { assert d.stack.amount >= 10i64 }
+        assert d.stack.key.bits == prim.id_hash_full(rail_id(4u8))
+        assert d.pos.x == drops[0].pos.x && d.pos.y == drops[0].pos.y && d.pos.z == drops[0].pos.z
+        assert d.pos.x >= 4.125f64 && d.pos.x < 4.875f64 && d.pos.y >= 60.0f64 && d.pos.y < 60.75f64
+        assert std.f64.abs(d.vel.x) <= 0.114851f64 && std.f64.abs(d.vel.y-0.2f64) <= 0.114851f64 && std.f64.abs(d.vel.z) <= 0.114851f64
+        assert d.pickup_delay == 0i32
+        total += d.stack.amount
+    }
+    assert total == 64i64
 }
 
 test "failed sphere update restores launch cargo, charge, energy and timing" {

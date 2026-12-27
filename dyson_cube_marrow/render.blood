@@ -63,7 +63,7 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     let now = marrow.Core.tick()
     if !v.shaped || now != v.stamp+1u64 { v.shaped = publish_shapes(m) }
     v.stamp = now
-    if overworld(m.dim) { advance_pose(mut v,w) }
+    if pose_clock(m.dim,w) is .Some(clock) { advance_pose(mut v,clock) }
     lease.value.slots[i] = v.clone()
     if !fresh && !urgent && (marrow.Core.tick()+i)%5u64 != 0u64 { return }
     let p: [u8; 35] = [0u8; 35]
@@ -91,13 +91,14 @@ priv fn client_motion() needs { marrow.Ui, marrow.Core, marrow.WorldRead, marrow
     refresh_identity(mut lease.value,marrow.WorldRead.world_identity())
     let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
     let world: Option<marrow.WorldInfo> = marrow.WorldRead.world_info(dim)
-    let day_cycle: bool = overworld(dim)
+    let clock: Option<marrow.WorldInfo> = .None
+    if world is .Some(w) { clock = pose_clock(dim,w) }
     for i in 0u64..128u64 {
         if lease.value.slots[i].kind == 0u8 { continue }
         let v: Motion = lease.value.slots[i].clone()
         v.age += 1u32
         if v.age > 20u32 || !visible_machine(v,dim) { v.kind = 0u8 }
-        else if day_cycle { if world is .Some(w) { advance_pose(mut v,w) } }
+        else if clock is .Some(w) { advance_pose(mut v,w) }
         lease.value.slots[i] = v
     }
     let p: [u8; 36] = [0u8; 36]
@@ -250,4 +251,47 @@ test "client level and world changes invalidate pending actions and effects with
     id.world_epoch += 1u64
     refresh_identity(mut scene,id)
     assert scene.slots[0].kind == 0u8 && scene.meshes[0] == 100u32
+}
+
+// Source 1.21.1 DimensionType.timeOfDay evaluates fixed_time even when
+// Level.isDay is false. Do not apply the Overworld curve to unknown clocks.
+priv fn pose_clock(dim: i32,w: marrow.WorldInfo) -> Option<marrow.WorldInfo> needs { marrow.WorldRead } {
+    let name: [u8; 64] = [0u8; 64]
+    let n = marrow.WorldRead.dimension_name(dim,mut name)
+    if n <= 0i64 || n > 64i64 { return .None }
+    let key = std.text.from_utf8_slice(name[0u64..n.to_u64()]) catch { _ => return .None }
+    if key == "minecraft:overworld" { return .Some(w.clone()) }
+    let fixed = w.clone()
+    if key == "minecraft:the_nether" { fixed.day_time = 18000i64 }
+    else if key == "minecraft:the_end" { fixed.day_time = 6000i64 }
+    else { return .None }
+    .Some(fixed)
+}
+
+test "fixed dimension clocks move machine poses without permitting solar generation" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    assert marrow.sim_set_dimension_name(sim,-1i32,"minecraft:the_nether")
+    assert marrow.sim_set_dimension_name(sim,1i32,"minecraft:the_end")
+    assert marrow.sim_set_dimension_name(sim,2i32,"example:custom")
+    let w = marrow.world_info_empty()
+    w.day_time = 3000i64
+    provide { marrow.SimHost(sim) } {
+        let .Some(nether) = pose_clock(-1i32,w) else { assert false; return }
+        let .Some(end) = pose_clock(1i32,w) else { assert false; return }
+        assert nether.day_time == 18000i64 && end.day_time == 6000i64
+        assert !overworld(1i32) && !overworld(-1i32) && pose_clock(2i32,w).is_none()
+        let v = idle_motion()
+        v.kind = 1u8
+        v.pitch = 90.0f32
+        v.yaw = 180.0f32
+        advance_pose(mut v,nether)
+        assert v.pitch == 90.0f32 && v.yaw == 180.0f32
+        advance_pose(mut v,end)
+        assert v.pitch == 89.0f32 && v.yaw == 179.0f32
+        v.kind = 2u8
+        v.pitch = 270.0f32
+        advance_pose(mut v,end)
+        assert v.pitch == 269.0f32
+    }
 }
