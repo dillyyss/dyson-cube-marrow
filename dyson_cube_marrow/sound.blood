@@ -5,43 +5,37 @@ priv fn ray_due(x: i32,y: i32,z: i32,w: marrow.WorldInfo) -> bool {
     let packed: i64 = (x.to_i64() << 38i64) | ((z.to_i64() & 67108863i64) << 12i64) | (y.to_i64() & 4095i64)
     (w.game_time%340i64+packed%340i64)%340i64 == 0i64 && w.day_time%24000i64 < 12000i64 && w.rain <= 0.2f32
 }
-priv fn emit_cue(at: u64,m: Machine) needs { marrow.Net, marrow.Save, marrow.WorldRead } {
-    if m.receiver {
-        let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return }
-        if !ray_due(m.x,m.y,m.z,w) { return }
-    } else {
-        let .Some(b) = read_rail(at,m) else { return }
-        if b[3] != 7u8 { return }
-    }
-    let p: [u8; 17] = [0u8; 17]
-    p[0] = if m.receiver { 2u8 } else { 1u8 }
-    wire.put_i32_le(mut p,1u64,m.dim)
-    wire.put_i32_le(mut p,5u64,m.x)
-    wire.put_i32_le(mut p,9u64,m.y)
-    wire.put_i32_le(mut p,13u64,m.z)
-    let _: bool = marrow.Net.send_tracking(m.dim,m.x >> 4i32,m.z >> 4i32,prim.id_hash_full("dysoncubeproject:cue_v1"),p)
-}
 pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Net, marrow.WorldRead } {
     poll_panel()
     client_motion()
-    let p: [u8; 18] = [0u8; 18]
-    for i in 0u32..128u32 {
-        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:cue_v1"),mut p) else { break }
-        if n != 17u32 || (p[0] != 1u8 && p[0] != 2u8) { continue }
-        let dim: i32 = wire.get_i32_le(p,1u64)
-        let x: i32 = wire.get_i32_le(p,5u64)
-        let y: i32 = wire.get_i32_le(p,9u64)
-        let z: i32 = wire.get_i32_le(p,13u64)
-        if dim != marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID) || !marrow.WorldRead.is_loaded(dim,x >> 4i32,z >> 4i32) { continue }
-        let ray: bool = p[0] == 2u8
-        let id: str = if ray { "dysoncubeproject:ray_receiver_controller" } else { "dysoncubeproject:em_railejector_controller" }
-        let .Some(state) = marrow.WorldRead.block_state_id(id) else { continue }
-        if state == 0u32 || state == marrow.BLOCK_UNLOADED || marrow.WorldRead.get_block(dim,x,y,z) != state { continue }
+}
+priv fn cue_due(v: Motion,w: marrow.WorldInfo) -> bool {
+    if v.kind == 2u8 { return ray_due(v.x,v.y,v.z,w) }
+    v.kind == 1u8 && v.charge == 7u8 && v.age == 0u32
+}
+priv fn client_cues(scene: Scene,w: marrow.WorldInfo) needs { marrow.Ui } {
+    for i in 0u64..128u64 {
+        let v = scene.slots[i].clone()
+        if !cue_due(v,w) { continue }
+        let ray = v.kind == 2u8
         let sound: str = if ray { "dysoncubeproject:ray" } else { "dysoncubeproject:railgun" }
         let volume: f32 = if ray { 0.5f32 } else { 1.0f32 }
-        let pos: marrow.Vec3d = marrow.Vec3d { x:x.to_f64(),y:y.to_f64(),z:z.to_f64() }
+        let pos: marrow.Vec3d = marrow.Vec3d { x:v.x.to_f64(),y:v.y.to_f64(),z:v.z.to_f64() }
         let _: bool = marrow.Ui.play_client_sound(prim.id_hash_full(sound),marrow.SOUND_SOURCE_BLOCKS,volume,1.0f32,false,pos)
     }
+}
+
+test "charge sound requires a fresh seven-tick pose and never repeats on cached poses" {
+    let w = marrow.world_info_empty()
+    let v = idle_motion()
+    v.kind = 1u8
+    v.charge = 7u8
+    assert cue_due(v,w)
+    v.age = 1u32
+    assert !cue_due(v,w)
+    v.age = 0u32
+    v.charge = 8u8
+    assert !cue_due(v,w)
 }
 test "ray sound uses packed position offset, daylight and rain" {
     let w: marrow.WorldInfo = marrow.world_info_empty()

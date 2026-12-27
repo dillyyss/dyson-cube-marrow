@@ -85,3 +85,98 @@ test "quick move enforces slot bounds and reverse Titanium order" {
         assert !quick_move(1u32,8u64,m,3u8)
     }
 }
+
+priv fn extended_action(op: u8) -> bool {
+    op == 114u8 || op == 115u8 || (op >= 153u8 && op <= 162u8)
+}
+
+// Move an entire server-observed stack, reversing any short transfer.
+priv fn whole_slot(id: u32,index: u16,s: marrow.StackHandle,insert: bool) -> bool needs { marrow.WorldWrite } {
+    if marrow.stack_handle_is_empty(s) { return true }
+    if s.amount <= 0i64 || s.amount > 99i64 || s.aux_val > 4294967295u64 { return false }
+    let delta = if insert { s.amount } else { -s.amount }
+    let meta = s.aux_val.to_u32()
+    let hash = s.key.bits
+    if marrow.WorldWrite.player_inventory_transfer(id,index,hash,meta,delta,0u16,true).moved != delta { return false }
+    let result = marrow.WorldWrite.player_inventory_transfer(id,index,hash,meta,delta,0u16,false)
+    if result.moved == delta { return true }
+    if result.moved != 0i64 {
+        let _ = marrow.WorldWrite.player_inventory_transfer(id,index,hash,meta,-result.moved,0u16,false)
+    }
+    false
+}
+
+priv fn hotbar_swap(id: u32,m: Machine,at: u64,target: u8,key: u8) -> bool needs { marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    if target > 36u8 || key > 9u8 || (target == 0u8 && m.receiver) { return false }
+    let .Some(v) = marrow.WorldRead.player_vitals(id) else { return false }
+    if v.game_mode == marrow.GAME_MODE_SPECTATOR { return false }
+    let source = if key == 9u8 { 40u16 } else { key.to_u16() }
+    if target.to_u16() == source+1u16 { return false }
+    let a = marrow.WorldRead.player_slot_get(id,source)
+    if target == 0u8 {
+        let .Some(r) = read_rail(at,m) else { return false }
+        let replacement = r.clone()
+        replacement[40] = 0u8
+        replacement[41] = 0u8
+        if !marrow.stack_handle_is_empty(a) {
+            if a.aux_val != 0u64 || a.amount <= 0i64 || a.amount > 64i64 { return false }
+            for kind in 1u8..5u8 {
+                if a.key.bits == prim.id_hash_full(rail_id(kind)) { replacement[41] = kind; break }
+            }
+            if replacement[41] == 0u8 { return false }
+            replacement[40] = a.amount.to_u8()
+        }
+        let old = marrow.stack_handle_empty()
+        if r[40] != 0u8 {
+            old = marrow.StackHandle {key:resource.key_from_bits(prim.id_hash_full(rail_id(r[41]))),amount:r[40].to_i64(),aux_val:0u64}
+        }
+        if !whole_slot(id,source,a,false) { return false }
+        if marrow.Save.save_blob(rail_key(at),replacement) {
+            if whole_slot(id,source,old,true) { return true }
+            let _ = marrow.Save.save_blob(rail_key(at),r)
+        }
+        let _ = whole_slot(id,source,a,true)
+        return false
+    }
+    let dest = target.to_u16()-1u16
+    let b = marrow.WorldRead.player_slot_get(id,dest)
+    if !whole_slot(id,source,a,false) { return false }
+    if whole_slot(id,dest,b,false) {
+        if whole_slot(id,source,b,true) {
+            if whole_slot(id,dest,a,true) { return true }
+            let _ = whole_slot(id,source,b,false)
+        }
+        let _ = whole_slot(id,dest,b,true)
+    }
+    let _ = whole_slot(id,source,a,true)
+    false
+}
+
+test "hotbar and offhand swaps respect server slot bounds, exact counts and rail filters" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d {x:0.0f64,y:60.0f64,z:0.0f64})
+    let v = marrow.player_vitals_empty()
+    v.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(sim,1u32,.Some(v))
+    let m = Machine {dim:0i32,x:0i32,y:60i32,z:0i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let a = marrow.StackHandle {key:resource.key_from_bits(prim.id_hash_full(rail_id(1u8))),amount:6i64,aux_val:0u64}
+        let b = marrow.StackHandle {key:resource.key_from_bits(prim.id_hash_full("minecraft:stone")),amount:19i64,aux_val:0u64}
+        assert marrow.WorldWrite.set_player_slot(1u32,8u16,a)
+        assert marrow.WorldWrite.set_player_slot(1u32,35u16,b)
+        assert !hotbar_swap(1u32,m,8u64,37u8,0u8)
+        assert !hotbar_swap(1u32,m,8u64,36u8,10u8)
+        assert hotbar_swap(1u32,m,8u64,36u8,8u8)
+        assert marrow.WorldRead.player_slot_get(1u32,8u16).amount == 19i64
+        assert !hotbar_swap(1u32,m,8u64,0u8,8u8)
+        assert hotbar_swap(1u32,m,8u64,36u8,9u8)
+        assert hotbar_swap(1u32,m,8u64,0u8,9u8)
+        let .Some(r) = read_rail(8u64,m) else { assert false; return }
+        assert r[40] == 6u8 && r[41] == 1u8
+        assert hotbar_swap(1u32,m,8u64,0u8,0u8)
+        assert marrow.WorldRead.player_slot_get(1u32,0u16).amount == 6i64
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(1u32,40u16))
+    }
+}

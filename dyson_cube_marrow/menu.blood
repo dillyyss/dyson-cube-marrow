@@ -68,7 +68,7 @@ pub fn on_block_interact() -> bool needs { marrow.Core, marrow.WorldRead, marrow
 }
 priv fn menu_request_valid(menu: marrow.PlayerOpenMenu,op: u8,gen: u32) -> bool {
     menu.owner_mod_hash == prim.id_hash_full("dyson-cube-marrow") && menu.screen_id == MACHINE_SCREEN &&
-        !menu.is_vanilla_container && menu.has_pos && menu.session_gen != 0u32 && op <= 152u8 &&
+        !menu.is_vanilla_container && menu.has_pos && menu.session_gen != 0u32 && op <= 162u8 &&
         (op == 0u8 || gen == menu.session_gen)
 }
 priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.WorldRead, marrow.WorldWrite } {
@@ -76,7 +76,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
     let seen: [u32; 32] = [0u32; 32]
     for i in 0u64..32u64 {
         let .Some((sender,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_request_v2"),mut req) else { break }
-        if n == 0u32 || n != (if req[0] >= 114u8 && req[0] <= 115u8 { 13u32 } else { 5u32 }) || sender == 0u32 { continue }
+        if n == 0u32 || n != (if extended_action(req[0]) { 13u32 } else { 5u32 }) || sender == 0u32 { continue }
         let duplicate: bool = false
         for j in 0u64..i { if seen[j] == sender { duplicate = true; break } }
         if duplicate { continue }
@@ -98,7 +98,12 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         }
         if req[0] == 1u8 && !store_subscription(hi,lo,m.hi,m.lo) { continue }
         if req[0] == 2u8 && !unsubscribe(hi,lo) { continue }
-        if req[0] >= 116u8 { collect_matching(sender,m,at,menu.session_gen,cursor,req[0]-116u8) }
+        if req[0] >= 153u8 {
+            let target = wire.get_u64_le(req,5u64)
+            if cursor[24] != 0u8 || target > 36u64 { continue }
+            let _ = hotbar_swap(sender,m,at,target.to_u8(),req[0]-153u8)
+        }
+        else if req[0] >= 116u8 { collect_matching(sender,m,at,menu.session_gen,cursor,req[0]-116u8) }
         else if req[0] >= 114u8 { drag_slots(sender,m,at,menu.session_gen,cursor,wire.get_u64_le(req,5u64),req[0] == 115u8) }
         else if req[0] >= 40u8 { let _ = cursor_click(sender,m,at,menu.session_gen,req[0],cursor) }
         else if req[0] >= 3u8 && cursor[24] == 0u8 { let _ = quick_move(sender,at,m,req[0]) }
@@ -141,7 +146,7 @@ test "only current owned positioned machine menu can submit actions" {
     assert menu_request_valid(v,1u8,9u32)
     assert !menu_request_valid(v,1u8,8u32)
     assert !menu_request_valid(v,2u8,0u32)
-    assert menu_request_valid(v,152u8,9u32) && !menu_request_valid(v,153u8,9u32)
+    assert menu_request_valid(v,152u8,9u32) && menu_request_valid(v,162u8,9u32) && !menu_request_valid(v,163u8,9u32)
     v.has_pos = false
     assert !menu_request_valid(v,1u8,9u32)
     v.has_pos = true

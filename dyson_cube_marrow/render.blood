@@ -50,11 +50,11 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     if fresh {
         v = Motion { kind:kind,dim:m.dim,x:m.x,y:m.y,z:m.z,pitch:if m.receiver { 270.0f32 } else { 90.0f32 },yaw:180.0f32,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32 }
     }
-    let fired = false
+    let urgent = false
     if !m.receiver {
         let .Some(record) = read_rail(at,m) else { return }
         let shot = wire.get_u64_le(record,48u64)
-        fired = shot != v.shot || record[3] >= 35u8 || v.charge >= 35u8
+        urgent = shot != v.shot || record[3] == 7u8 || v.charge == 7u8 || record[3] >= 35u8 || v.charge >= 35u8
         v.charge = record[3]
         v.shot = shot
     }
@@ -63,7 +63,7 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     v.stamp = now
     if overworld(m.dim) { advance_pose(mut v,w) }
     lease.value.slots[i] = v.clone()
-    if !fresh && !fired && (marrow.Core.tick()+i)%5u64 != 0u64 { return }
+    if !fresh && !urgent && (marrow.Core.tick()+i)%5u64 != 0u64 { return }
     let p: [u8; 35] = [0u8; 35]
     p[34] = v.charge
     p[0] = kind
@@ -83,7 +83,7 @@ priv fn visible_machine(v: Motion,dim: i32) -> bool needs { marrow.WorldRead } {
     let .Some(state) = marrow.WorldRead.block_state_id(id) else { return false }
     state != 0u32 && state != marrow.BLOCK_UNLOADED && marrow.WorldRead.get_block(dim,v.x,v.y,v.z) == state
 }
-priv fn client_motion() needs { marrow.Core, marrow.WorldRead, marrow.Net } {
+priv fn client_motion() needs { marrow.Ui, marrow.Core, marrow.WorldRead, marrow.Net } {
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
     let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
@@ -106,6 +106,7 @@ priv fn client_motion() needs { marrow.Core, marrow.WorldRead, marrow.Net } {
         if !(v.pitch >= 0.0f32 && v.pitch <= 360.0f32 && v.yaw >= 0.0f32 && v.yaw <= 180.0f32) { continue }
         if visible_machine(v,dim) { lease.value.slots[p[1].to_u64()] = v }
     }
+    if world is .Some(w) { client_cues(lease.value,w) }
 }
 priv fn vec(x: f32,y: f32,z: f32) -> math.V3 { math.V3 { x:x,y:y,z:z } }
 priv fn rotation(axis: math.V3,deg: f32) -> anim.Quat {

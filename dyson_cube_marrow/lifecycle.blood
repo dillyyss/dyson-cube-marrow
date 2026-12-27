@@ -157,7 +157,6 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
             run_rail(at,m,c)
         }
         track_machine(i,at,m)
-        emit_cue(at,m)
         live += 1u64
     }
 
