@@ -15,8 +15,10 @@ See LICENSE-Titanium.txt and COPYING-GPL-3.0.txt.
 https://maven.blamejared.com/com/hrznstudio/titanium/1.21-4.0.40/
 https://github.com/InnovativeOnlineIndustries/Titanium
 The PNG is available separately in the source and assets archive. Replace
-it at the same path and rebuild to use a modified background. No Titanium
-executable is included.
+it at the same path and rebuild to use a modified background. The power, progress, ETA and seconds labels under tooltip.dysoncubeproject.titanium
+are taken from the English, Japanese and Turkish Titanium language files
+where available. These labels retain the same LGPLv3 license. Only the
+translation keys were namespaced for this port. No Titanium executable is included.
 
 This is an independent, incomplete port. No endorsement by the original
 authors or MarrowMC is implied.

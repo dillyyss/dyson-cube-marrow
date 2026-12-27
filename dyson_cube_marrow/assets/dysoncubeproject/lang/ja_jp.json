@@ -16,5 +16,9 @@
   "item.dysoncubeproject.solar_sail_package": "ソーラーセイルパッケージ",
   "itemGroup.dyson_cube_project": "Dyson Cube Project",
   "tooltip.dysoncubeproject.contains_beams": "構造梁%sつ分",
-  "tooltip.dysoncubeproject.contains_solar_sails": "ソーラーセイル%sつ分"
+  "tooltip.dysoncubeproject.contains_solar_sails": "ソーラーセイル%sつ分",
+  "tooltip.dysoncubeproject.titanium.power": "電力:",
+  "tooltip.dysoncubeproject.titanium.progressbar.progress": "進捗: ",
+  "tooltip.dysoncubeproject.titanium.eta": "残り: ",
+  "tooltip.dysoncubeproject.titanium.sec_short": "秒"
 }

@@ -16,5 +16,6 @@
   "item.dysoncubeproject.solar_sail_package": "Güneş Yelkeni Paketi",
   "itemGroup.dyson_cube_project": "Dyson Cube Project",
   "tooltip.dysoncubeproject.contains_beams": "%s kiriş içeriyor",
-  "tooltip.dysoncubeproject.contains_solar_sails": "%s güneş yelkeni içeriyor"
+  "tooltip.dysoncubeproject.contains_solar_sails": "%s güneş yelkeni içeriyor",
+  "tooltip.dysoncubeproject.titanium.progressbar.progress": "İlerleme: "
 }

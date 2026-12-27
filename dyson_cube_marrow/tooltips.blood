@@ -1,0 +1,97 @@
+namespace dyson_cube_marrow
+
+// DCPContent defaults are per item, independent of the hovered stack count.
+priv fn cargo_tip(hash: u64) -> Option<(str,u32)> {
+    if hash == prim.id_hash_full("dysoncubeproject:em_railejector_controller") {
+        return .Some(("tooltip.dysoncubeproject.power_optional",0u32))
+    }
+    for i in 1u8..5u8 {
+        let name = rail_id(i)
+        if hash != prim.id_hash_full(name) { continue }
+        let .Some(item) = cargo(name) else { return .None }
+        if item.sails > 0u32 { return .Some(("tooltip.dysoncubeproject.contains_solar_sails",item.sails)) }
+        return .Some(("tooltip.dysoncubeproject.contains_beams",item.beams))
+    }
+    .None
+}
+pub fn on_item_tooltip() needs { marrow.Ui, marrow.Assets } {
+    let .Some(ctx) = marrow.Ui.tooltip_context() else { return }
+    if ctx.kind != marrow.TOOLTIP_KIND_LINES { return }
+    let .Some((key,n)) = cargo_tip(ctx.item_hash) else { return }
+    let _ = marrow.Ui.tooltip_add_line(translated(key,"${n}",""),0x80E6E6FFu32,0u8)
+}
+priv fn slot_origin(slot: u8,x: f32,y: f32) -> (f32,f32) {
+    if slot == 0u8 { return (x+7.0f32,y+42.0f32) }
+    let j = slot-1u8
+    let sy = if j < 9u8 { 160.0f32 } else { 102.0f32+(j/9u8-1u8).to_f32()*18.0f32 }
+    (x+8.0f32+(j%9u8).to_f32()*18.0f32,y+sy)
+}
+priv fn hovered_slot(mx: f32,my: f32,x: f32,y: f32,receiver: bool) -> u8 {
+    for i in 0u8..37u8 {
+        if i == 0u8 && receiver { continue }
+        let (sx,sy) = slot_origin(i,x,y)
+        if slot_hover(mx,my,sx,sy,0u8) { return i }
+    }
+    255u8
+}
+priv fn energy_height(amount: u32,limit: u32) -> f32 {
+    if limit == 0u32 { return 0.0f32 }
+    std.f64.floor(std.num.min(1.0f64,amount.to_f64()/limit.to_f64())*50.0f64).to_f32()
+}
+priv fn power_label(label: str,amount: u32,limit: u32) -> str {
+    let a = grouped(amount)
+    let b = grouped(limit)
+    "§6${label}\n§f${a}§6/§f${b}§3 FE"
+}
+priv fn progress_label(label: str,eta: str,unit: str,ticks: u8) -> str {
+    let seconds = (139u32-ticks.to_u32())/20u32
+    "§6${label}§f${ticks}§6/§f120\n§6${eta}§f${seconds}§3${unit}"
+}
+test "Titanium power fill and ejector ETA retain precision across second boundaries" {
+    assert energy_height(99999999u32,100000000u32) == 49.0f32
+    assert energy_height(100000000u32,100000000u32) == 50.0f32
+    assert power_label("P",1234u32,100000u32) == "§6P\n§f1,234§6/§f100,000§3 FE"
+    assert progress_label("P","E","s",19u8) == "§6P§f19§6/§f120\n§6E§f6§3s"
+    assert progress_label("P","E","s",20u8) == "§6P§f20§6/§f120\n§6E§f5§3s"
+    assert progress_label("P","E","s",119u8) == "§6P§f119§6/§f120\n§6E§f1§3s"
+}
+test "vanilla slot margins choose only one neighbor and skip the receiver cargo area" {
+    assert hovered_slot(7.0f32,42.0f32,0.0f32,0.0f32,false) == 0u8
+    assert hovered_slot(7.0f32,42.0f32,0.0f32,0.0f32,true) == 255u8
+    assert hovered_slot(24.9f32,101.0f32,0.0f32,0.0f32,true) == 10u8
+    assert hovered_slot(25.0f32,101.0f32,0.0f32,0.0f32,true) == 11u8
+}
+test "Dyson item help uses component counts and excludes unrelated items" {
+    let counts: [u32;4] = [1u32,4u32,1u32,8u32]
+    for i in 1u8..5u8 {
+        let .Some((_,n)) = cargo_tip(prim.id_hash_full(rail_id(i))) else { assert false; return }
+        assert n == counts[i.to_u64()-1u64]
+    }
+    assert cargo_tip(prim.id_hash_full("minecraft:stone")) is .None
+    assert cargo_tip(prim.id_hash_full("dysoncubeproject:ray_receiver_controller")) is .None
+    assert cargo_tip(prim.id_hash_full("dysoncubeproject:em_railejector_controller")) is .Some(_)
+}
+
+test "item tooltip hook appends a cyan line only to vanilla line queries" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        let ctx = marrow.tooltip_context_empty()
+        ctx.item_hash = prim.id_hash_full("dysoncubeproject:beam_package")
+        ctx.count = 64u32
+        marrow.sim_set_tooltip_context(mut st,.Some(ctx))
+    })
+    provide { marrow.SimHost(sim) } { on_item_tooltip() }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        assert st.tooltip.lines.len() == 1u64
+        assert st.tooltip.lines.view_of()[0].rgba == 0x80E6E6FFu32
+        let ctx = marrow.tooltip_context_empty()
+        ctx.item_hash = prim.id_hash_full("dysoncubeproject:beam_package")
+        ctx.kind = marrow.TOOLTIP_KIND_NAME
+        marrow.sim_set_tooltip_context(mut st,.Some(ctx))
+    })
+    provide { marrow.SimHost(sim) } { on_item_tooltip() }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        assert st.tooltip.lines.len() == 0u64
+    })
+}
