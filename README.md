@@ -1,6 +1,14 @@
 # Dyson Cube Project for Marrow
 
-Unofficial local development port in Blood for Minecraft 26.4.1, Marrow 0.3.17 and Blood 0.0.25. Based on [Innovative Online Industries, Dyson Cube Project 1.0.5](https://github.com/InnovativeOnlineIndustries/Dyson-Cube-Project/tree/13c01e04e324ad08d430a280e045f1399b499e6b) for NeoForge 1.21.1. The original MIT notice is in LICENSE.
+Unofficial alpha port in Blood for Minecraft 26.4.1, Marrow 0.3.17 and Blood 0.0.25. Based on [Innovative Online Industries, Dyson Cube Project 1.0.5](https://github.com/InnovativeOnlineIndustries/Dyson-Cube-Project/tree/13c01e04e324ad08d430a280e045f1399b499e6b) for NeoForge 1.21.1. The original MIT notice is in LICENSE.
+
+## 0.0.1 alpha
+
+This is an incomplete development release. It has passed automated simulator and packaging checks. It has not been verified in Minecraft. Use a disposable world or a backed-up copy. Save migration is not reversible with an older build.
+
+Use matching builds on the client and server. The standalone Windows x86-64 clot targets Minecraft 26.4.1 and Marrow 0.3.17. Blood 0.0.25 is needed for source builds. The source and asset layers are for Marrow tooling. Do not load those archives as additional mods.
+
+The sun overlay is intentionally excluded. The projectile texture is missing upstream. Expect differences in machine cargo metadata, custom dimensions, random effects, inventory edge cases and visual details. See [attribution and license exceptions](dyson_cube_marrow/NOTICE.txt).
 
 ## Local implementation audit
 
@@ -58,4 +66,4 @@ No live Minecraft, multiplayer, restart or screenshot comparison has been perfor
 
 ## Attribution
 
-The original Dyson code and assets retain their MIT attribution in LICENSE. The separate GUI atlas at dyson_cube_marrow/assets/dysoncubeproject/textures/gui/sprites/titanium.png is an unmodified copy of assets/titanium/textures/gui/background.png from [Titanium 1.21-4.0.40](https://maven.blamejared.com/com/hrznstudio/titanium/1.21-4.0.40/), copyright 2025 Horizon Studio. Its LGPL v3 notice is in LICENSE-Titanium.txt. Review third-party distribution obligations before publishing. No Titanium executable is bundled.
+The original Dyson code and assets retain their MIT attribution in LICENSE. The separate GUI atlas at dyson_cube_marrow/assets/dysoncubeproject/textures/gui/sprites/titanium.png is an unmodified copy of assets/titanium/textures/gui/background.png from [Titanium 1.21-4.0.40](https://maven.blamejared.com/com/hrznstudio/titanium/1.21-4.0.40/), copyright 2025 Horizon Studio. Its LGPL v3 notice is in LICENSE-Titanium.txt. No Titanium executable is bundled.

@@ -1,0 +1,22 @@
+Dyson Cube Project for Marrow 0.0.1 (unofficial alpha)
+Native Blood port by dillyyss, distributed under MIT except as noted below.
+Source and build instructions https://github.com/dillyyss/dyson-cube-marrow
+
+Dyson Cube Project 1.0.5, copyright (c) 2025 Innovative Online Industries.
+Original code, textures, models, sounds, translations and adapted shaders
+are covered by the MIT notice in LICENSE.
+https://github.com/InnovativeOnlineIndustries/Dyson-Cube-Project/tree/13c01e04e324ad08d430a280e045f1399b499e6b
+
+The unmodified Titanium inventory background, packaged as
+assets/dysoncubeproject/textures/gui/sprites/titanium.png, is from
+assets/titanium/textures/gui/background.png in Titanium 1.21-4.0.40,
+copyright 2025 Horizon Studio. It retains its GNU LGPL version 3 license.
+See LICENSE-Titanium.txt and COPYING-GPL-3.0.txt.
+https://maven.blamejared.com/com/hrznstudio/titanium/1.21-4.0.40/
+https://github.com/InnovativeOnlineIndustries/Titanium
+The PNG is available separately in the source and assets archive. Replace
+it at the same path and rebuild to use a modified background. No Titanium
+executable is included.
+
+This is an independent, incomplete port. No endorsement by the original
+authors or MarrowMC is implied.
