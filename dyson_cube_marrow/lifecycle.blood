@@ -152,7 +152,7 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
             let _: bool = machine_port(m,marrow.PORT_DOMAIN_ENERGY,c.ejector_buffer.to_i64(),true)
             run_rail(at,m,c)
         }
-        track_machine(i,m)
+        track_machine(i,at,m)
         emit_cue(at,m)
         live += 1u64
     }

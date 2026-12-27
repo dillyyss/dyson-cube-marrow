@@ -15,11 +15,11 @@ try {
     if ($LASTEXITCODE) { throw 'Compile failed' }
     marrow inspect build/dyson-machines.clot --content
     if ($LASTEXITCODE) { throw 'Inspection failed' }
-    # Verify both compiled modules made it into the local clot byte for byte.
+    # Verify all compiled modules made it into the local clot byte for byte.
     $binary = [Text.Encoding]::GetEncoding(28591)
     $clot = $binary.GetString([IO.File]::ReadAllBytes((Resolve-Path 'build/dyson-machines.clot')))
-    foreach ($stage in 'vert','frag') {
-        $name = "hologram.$stage.bin"
+    foreach ($name in 'hologram.vert.bin','hologram.frag.bin','rail_beam.vert.bin','rail_beam.frag.bin','rail_electric.vert.bin','rail_electric.frag.bin') {
+
         $bytes = [IO.File]::ReadAllBytes((Resolve-Path "dyson_cube_marrow/assets/dysoncubeproject/data/$name"))
         if ($bytes.Length -gt 16384 -or [BitConverter]::ToUInt32($bytes,0) -ne 0x07230203 -or
             $clot.IndexOf($binary.GetString($bytes),[StringComparison]::Ordinal) -lt 0) {

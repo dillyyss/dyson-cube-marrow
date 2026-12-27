@@ -1,0 +1,159 @@
+namespace dyson_cube_marrow
+
+// EMRailEjectorRender uses whole ticks for beam geometry, fractional time only for noise.
+priv fn beam_vertices(origin: math.V3,q: anim.Quat,age: u64,seconds: f32) -> [u8; 192] {
+    let p: [u8; 192] = [0u8; 192]
+    let progress = age.to_f32()/28.0f32
+    let span = 160.0f32*(2.0f32-progress*2.0f32)
+    let width = 0.10f32+0.06f32*(1.0f32-progress)
+    let intensity = 1.2f32*(1.0f32-progress)
+    for i in 0u64..8u64 {
+        let k = i%4u64
+        let x = if k == 1u64 || k == 2u64 { span } else { 0.0f32 }
+        let r = if k < 2u64 { -width } else { width }
+        let y = if i < 4u64 { r } else { 0.0f32 }
+        let z = if i < 4u64 { 0.0f32 } else { r }
+        let d = anim.quat_rotate_vec(q,vec(x+0.12f32,y+0.45f32,z+0.5f32))
+        let o = i*24u64
+        wire.put_u32_le(mut p,o,(origin.x+d.x).to_bits())
+        wire.put_u32_le(mut p,o+4u64,(origin.y+d.y).to_bits())
+        wire.put_u32_le(mut p,o+8u64,(origin.z+d.z).to_bits())
+        wire.put_u32_le(mut p,o+12u64,seconds.to_bits())
+        wire.put_u32_le(mut p,o+16u64,intensity.to_bits())
+        wire.put_u32_le(mut p,o+20u64,0xffffffe5u32)
+    }
+    p
+}
+
+priv fn render_launch(mut scene: Scene,v: Motion) needs { marrow.Core, marrow.WorldRead, marrow.Ui, marrow.Gpu, marrow.Assets } {
+    let .Some(w) = marrow.WorldRead.world_info(v.dim) else { return }
+    let age = if w.game_time > 0i64 && v.shot != 0u64 && w.game_time.to_u64() > v.shot { w.game_time.to_u64()-v.shot } else { 28u64 }
+    if age >= 28u64 && v.charge <= 35u8 { return }
+    let .Some(dt) = marrow.Ui.delta_tracker() else { return }
+    let seconds = (w.game_time.to_f32()+dt.game_time_partial_tick)/20.0f32
+    let cam = marrow.Gpu.camera_pose()
+    let (pos,q) = transform(1u64,v)
+    let origin = vec((v.x.to_f64()-cam.x).to_f32()+pos.x,(v.y.to_f64()-cam.y).to_f32()+pos.y,(v.z.to_f64()-cam.z).to_f32()+pos.z)
+    if age < 6u64 || v.charge > 35u8 {
+        if scene.electric == 0u32 { scene.electric = effect_material("rail_electric") }
+        if scene.electric != 0u32 {
+            if scene.jitter == 0u64 { scene.jitter = (marrow.Core.wall_time_ns() ^ 25214903917u64) & 281474976710655u64 }
+            electric_draw(mut scene,origin,q,age,v.charge,seconds)
+        }
+    }
+    if age >= 28u64 { return }
+    if scene.beam == 0u32 { scene.beam = effect_material("rail_beam") }
+    if scene.beam == 0u32 { return }
+    let p = beam_vertices(origin,q,age,seconds)
+    let idx: [u32; 12] = [0u32,1u32,2u32,0u32,2u32,3u32,4u32,5u32,6u32,4u32,6u32,7u32]
+    let _: bool = marrow.Gpu.vfx_draw(scene.beam,0u32,p,idx)
+}
+
+test "halfway through launch both beam planes span 160 blocks at intensity 0.6" {
+    let q = rotation(vec(1.0f32,0.0f32,0.0f32),0.0f32)
+    let p = beam_vertices(vec(0.0f32,0.0f32,0.0f32),q,14u64,80.0f32)
+    assert wire.get_u32_le(p,24u64) == 160.12f32.to_bits()
+    assert wire.get_u32_le(p,120u64) == 160.12f32.to_bits()
+    assert wire.get_u32_le(p,16u64) == 0.6f32.to_bits()
+    assert wire.get_u32_le(p,12u64) == 80.0f32.to_bits()
+    assert wire.get_u32_le(p,8u64) == 0.5f32.to_bits()
+    assert wire.get_u32_le(p,100u64) == 0.45f32.to_bits()
+}
+
+// The upstream render type uses QUADS even though the emitter writes pairs.
+priv fn arc_count(progress: u8) -> u64 {
+    if progress <= 35u8 || progress >= 120u8 { return 0u64 }
+    ((progress.to_u64()-35u64)*38u64+84u64)/85u64*7u64
+}
+priv fn electric_draw(mut scene: Scene,origin: math.V3,q: anim.Quat,age: u64,progress: u8,seconds: f32) needs { marrow.Gpu } {
+    let shock = age < 6u64
+    let pairs = if shock { 224u64 } else { arc_count(progress) }
+    let t = seconds*20.0f32
+    let ct = (progress.to_f32()-35.0f32)/85.0f32
+    let power = if shock { 1.0f32 } else { ct*ct*ct }
+    let color = if shock { 0xffffffffu32 } else { 0x00ffc864u32 | ((60u32+(195.0f32*power).to_u32()) << 24u32) }
+    let radius = 0.62f32+0.05f32*std.f32.sin(t*0.2f32)
+    let p: [u8; 12768] = [0u8; 12768]
+    let idx: [u32; 798] = [0u32; 798]
+    for i in 0u64..pairs {
+        let x = 0.0f32
+        let a = 0.0f32
+        let b = 0.0f32
+        let r = 0.0f32
+        let s = 0.0f32
+        if shock {
+            x = 0.12f32+(i/32u64).to_f32()*0.5f32
+            a = (i%32u64).to_f32()*0.19634954f32
+            b = (i%32u64+1u64).to_f32()*0.19634954f32
+            r = 0.2f32+0.9f32*(age.to_f32()/6.0f32)
+            s = r
+        } else {
+            let ring = (i/7u64).to_f32()
+            let k = (i%7u64).to_f32()
+            scene.jitter = scene.jitter.wrapping_mul(25214903917u64).wrapping_add(11u64) & 281474976710655u64
+            let seed = k*17.0f32+ring*31.0f32+(scene.jitter >> 24u64).to_f32()/16777216.0f32*6.0f32
+            x = 0.12f32+0.05f32*ring
+            a = (k*(360.0f32/7.0f32)+std.f32.sin((t+seed)*0.6f32)*20.0f32)*0.017453292f32
+            b = a+(10.0f32+std.f32.sin((t+seed*1.37f32)*0.9f32)*12.0f32)*0.017453292f32
+            let expand = 1.0f32+0.04f32*power
+            r = (radius+std.f32.sin((t+seed)*0.8f32)*0.05f32)*expand
+            s = (radius+0.07f32+std.f32.sin((t+seed*0.77f32)*0.8f32)*0.05f32)*expand
+        }
+        for j in 0u64..2u64 {
+            let angle = if j == 0u64 { a } else { b }
+            let rad = if j == 0u64 { r } else { s }
+            let dx = if shock || j == 0u64 { x } else { x+0.12f32 }
+            let dy = 0.45f32
+            let dz = 0.5f32
+            let d = anim.quat_rotate_vec(q,vec(dx,dy+std.f32.cos(angle)*rad,dz+std.f32.sin(angle)*rad))
+            let o = (i*2u64+j)*24u64
+            wire.put_u32_le(mut p,o,(origin.x+d.x).to_bits())
+            wire.put_u32_le(mut p,o+4u64,(origin.y+d.y).to_bits())
+            wire.put_u32_le(mut p,o+8u64,(origin.z+d.z).to_bits())
+            wire.put_u32_le(mut p,o+12u64,seconds.to_bits())
+            wire.put_u32_le(mut p,o+16u64,power.to_bits())
+            wire.put_u32_le(mut p,o+20u64,color)
+        }
+    }
+    let quads = pairs/2u64
+    for i in 0u64..quads {
+        let v = i.to_u32()*4u32
+        let o = i*6u64
+        idx[o] = v
+        idx[o+1u64] = v+1u32
+        idx[o+2u64] = v+2u32
+        idx[o+3u64] = v
+        idx[o+4u64] = v+2u32
+        idx[o+5u64] = v+3u32
+    }
+    if quads > 0u64 { let _: bool = marrow.Gpu.vfx_draw(scene.electric,0u32,p[0u64..quads*96u64],idx[0u64..quads*6u64]) }
+}
+
+test "electric pairs fit the bounded quad buffer throughout the charge window" {
+    assert arc_count(35u8) == 0u64 && arc_count(36u8) == 7u64
+    assert arc_count(119u8) == 266u64 && arc_count(120u8) == 0u64
+    for i in 0u8..120u8 { assert arc_count(i)*48u64 <= 12768u64 }
+}
+
+test "simulator accepts maximum charge and seven shock rings with the muzzle offset" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let scene = new_scene()
+    // Only exercise the vertex transport here. The simulator cannot run SPIR-V.
+    scene.electric = marrow.GPU_MAT_VFX_ALPHA
+    scene.jitter = 1u64
+    let q = rotation(vec(1.0f32,0.0f32,0.0f32),0.0f32)
+    let zero = vec(0.0f32,0.0f32,0.0f32)
+    provide { marrow.SimHost(sim) } {
+        electric_draw(mut scene,zero,q,28u64,119u8,10.0f32)
+        electric_draw(mut scene,zero,q,3u64,0u8,10.0f32)
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        assert st.vfx.vfx_draws.len() == 2u64
+        assert st.vfx.vfx_draws[0].verts_24b.len() == 12768u64
+        assert st.vfx.vfx_draws[0].indices.len() == 798u64
+        assert st.vfx.vfx_draws[1].indices.len() == 672u64
+        assert wire.get_u32_le(st.vfx.vfx_draws[0].verts_24b.view_of(),0u64) == 0.12f32.to_bits()
+        assert wire.get_u32_le(st.vfx.vfx_draws[1].verts_24b.view_of(),8u64) == 0.5f32.to_bits()
+    })
+}

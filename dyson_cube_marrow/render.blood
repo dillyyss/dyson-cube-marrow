@@ -10,11 +10,13 @@ priv struct Motion {
     pub pitch: f32
     pub yaw: f32
     pub shaped: bool
+    pub charge: u8
+    pub shot: u64
     pub stamp: u64
     pub age: u32
 }
 priv fn idle_motion() -> Motion {
-    Motion {kind:0u8,dim:0i32,x:0i32,y:0i32,z:0i32,pitch:0.0f32,yaw:0.0f32,shaped:false,stamp:0u64,age:0u32}
+    Motion {kind:0u8,dim:0i32,x:0i32,y:0i32,z:0i32,pitch:0.0f32,yaw:0.0f32,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32}
 }
 priv struct Scene {
     pub slots: [Motion; 128]
@@ -22,11 +24,14 @@ priv struct Scene {
     pub textures: [u32; 6]
     pub epoch: u64
     pub attempted: bool
+    pub electric: u32
+    pub jitter: u64
+    pub beam: u32
     pub preview: u32
     pub panel: Panel
 }
 priv fn new_scene() -> Scene {
-    Scene { slots:[idle_motion(); 128],meshes:[0u32; 6],textures:[0u32; 6],epoch:0u64,attempted:false,preview:0u32,panel:blank_panel() }
+    Scene { slots:[idle_motion(); 128],meshes:[0u32; 6],textures:[0u32; 6],epoch:0u64,attempted:false,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
 }
 priv fn advance_pose(mut v: Motion,w: marrow.WorldInfo) {
     let angle: f32 = solar_phase(w.day_time)*360.0f32
@@ -35,7 +40,7 @@ priv fn advance_pose(mut v: Motion,w: marrow.WorldInfo) {
     v.pitch = if w.rain > 0.2f32 { approach_angle(v.pitch,90.0f32) } else { pitch }
     v.yaw = yaw
 }
-priv fn track_machine(i: u64,m: Machine) needs { marrow.WorldWrite, marrow.Core, marrow.WorldRead, marrow.Net } {
+priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.WorldWrite, marrow.Core, marrow.WorldRead, marrow.Net } {
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return }
     let .Some(lease) = marrow.state_claim_server<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
@@ -43,15 +48,24 @@ priv fn track_machine(i: u64,m: Machine) needs { marrow.WorldWrite, marrow.Core,
     let v: Motion = lease.value.slots[i].clone()
     let fresh: bool = v.kind != kind || v.x != m.x || v.y != m.y || v.z != m.z || v.dim != m.dim
     if fresh {
-        v = Motion { kind:kind,dim:m.dim,x:m.x,y:m.y,z:m.z,pitch:if m.receiver { 270.0f32 } else { 90.0f32 },yaw:180.0f32,shaped:false,stamp:0u64,age:0u32 }
+        v = Motion { kind:kind,dim:m.dim,x:m.x,y:m.y,z:m.z,pitch:if m.receiver { 270.0f32 } else { 90.0f32 },yaw:180.0f32,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32 }
+    }
+    let fired = false
+    if !m.receiver {
+        let .Some(record) = read_rail(at,m) else { return }
+        let shot = wire.get_u64_le(record,48u64)
+        fired = shot != v.shot || record[3] >= 35u8 || v.charge >= 35u8
+        v.charge = record[3]
+        v.shot = shot
     }
     let now = marrow.Core.tick()
     if !v.shaped || now != v.stamp+1u64 { v.shaped = publish_shapes(m) }
     v.stamp = now
     if overworld(m.dim) { advance_pose(mut v,w) }
     lease.value.slots[i] = v.clone()
-    if !fresh && (marrow.Core.tick()+i)%5u64 != 0u64 { return }
-    let p: [u8; 26] = [0u8; 26]
+    if !fresh && !fired && (marrow.Core.tick()+i)%5u64 != 0u64 { return }
+    let p: [u8; 35] = [0u8; 35]
+    p[34] = v.charge
     p[0] = kind
     p[1] = i.to_u8()
     wire.put_i32_le(mut p,2u64,m.dim)
@@ -60,7 +74,8 @@ priv fn track_machine(i: u64,m: Machine) needs { marrow.WorldWrite, marrow.Core,
     wire.put_i32_le(mut p,14u64,m.z)
     wire.put_u32_le(mut p,18u64,v.pitch.to_bits())
     wire.put_u32_le(mut p,22u64,v.yaw.to_bits())
-    let _: bool = marrow.Net.send_tracking(m.dim,m.x >> 4i32,m.z >> 4i32,prim.id_hash_full("dysoncubeproject:pose_v1"),p)
+    wire.put_u64_le(mut p,26u64,v.shot)
+    let _: bool = marrow.Net.send_tracking(m.dim,m.x >> 4i32,m.z >> 4i32,prim.id_hash_full("dysoncubeproject:pose_v2"),p)
 }
 priv fn visible_machine(v: Motion,dim: i32) -> bool needs { marrow.WorldRead } {
     if v.kind == 0u8 || v.dim != dim || !marrow.WorldRead.is_loaded(dim,v.x >> 4i32,v.z >> 4i32) { return false }
@@ -82,12 +97,12 @@ priv fn client_motion() needs { marrow.Core, marrow.WorldRead, marrow.Net } {
         else if day_cycle { if world is .Some(w) { advance_pose(mut v,w) } }
         lease.value.slots[i] = v
     }
-    let p: [u8; 27] = [0u8; 27]
+    let p: [u8; 36] = [0u8; 36]
     for j in 0u32..128u32 {
-        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:pose_v1"),mut p) else { break }
-        if n != 26u32 || p[1] >= 128u8 || (p[0] != 1u8 && p[0] != 2u8) { continue }
+        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:pose_v2"),mut p) else { break }
+        if n != 35u32 || p[34] >= 120u8 || p[1] >= 128u8 || (p[0] != 1u8 && p[0] != 2u8) { continue }
         let v: Motion = Motion { kind:p[0],dim:wire.get_i32_le(p,2u64),x:wire.get_i32_le(p,6u64),y:wire.get_i32_le(p,10u64),z:wire.get_i32_le(p,14u64),
-            pitch:std.f32.from_bits(wire.get_u32_le(p,18u64)),yaw:std.f32.from_bits(wire.get_u32_le(p,22u64)),shaped:false,stamp:0u64,age:0u32 }
+            pitch:std.f32.from_bits(wire.get_u32_le(p,18u64)),yaw:std.f32.from_bits(wire.get_u32_le(p,22u64)),shaped:false,charge:p[34],shot:wire.get_u64_le(p,26u64),stamp:0u64,age:0u32 }
         if !(v.pitch >= 0.0f32 && v.pitch <= 360.0f32 && v.yaw >= 0.0f32 && v.yaw <= 180.0f32) { continue }
         if visible_machine(v,dim) { lease.value.slots[p[1].to_u64()] = v }
     }
@@ -153,7 +168,7 @@ priv fn release_parts(mut scene: Scene) needs { marrow.Gpu } {
     }
     scene.attempted = false
 }
-pub fn on_world_render_instanced() -> u32 needs { marrow.Core, marrow.WorldRead, marrow.Gpu, marrow.Assets } {
+pub fn on_world_render_instanced() -> u32 needs { marrow.Ui, marrow.Core, marrow.WorldRead, marrow.Gpu, marrow.Assets } {
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return 0u32 }
     defer marrow.state_release<Scene>(move lease)
     let cam = marrow.Gpu.camera_pose()
@@ -165,6 +180,7 @@ pub fn on_world_render_instanced() -> u32 needs { marrow.Core, marrow.WorldRead,
         if lease.value.slots[i].kind == 0u8 { continue }
         if !lease.value.attempted { load_parts(mut lease.value) }
         let v: Motion = lease.value.slots[i].clone()
+        if v.kind == 1u8 && (v.shot != 0u64 || v.charge > 35u8) { render_launch(mut lease.value,v) }
         let (block,sky) = marrow.WorldRead.light_at(v.dim,v.x,v.y,v.z)
         let start: u64 = if v.kind == 1u8 { 0u64 } else { 2u64 }
         let end: u64 = if v.kind == 1u8 { 2u64 } else { 6u64 }

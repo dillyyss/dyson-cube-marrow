@@ -1,10 +1,10 @@
 namespace dyson_cube_marrow
 
-priv fn preview_material() -> u32 needs { marrow.Gpu, marrow.Assets } {
+priv fn effect_material(effect: str) -> u32 needs { marrow.Gpu, marrow.Assets } {
     let vs: [u8; 16384] = [0u8; 16384]
     let fs: [u8; 16384] = [0u8; 16384]
-    let a = marrow.Assets.read_asset(prim.id_hash_full("assets/dysoncubeproject/data/hologram.vert.bin"),mut vs)
-    let b = marrow.Assets.read_asset(prim.id_hash_full("assets/dysoncubeproject/data/hologram.frag.bin"),mut fs)
+    let a = marrow.Assets.read_asset(prim.id_hash_full("assets/dysoncubeproject/data/${effect}.vert.bin"),mut vs)
+    let b = marrow.Assets.read_asset(prim.id_hash_full("assets/dysoncubeproject/data/${effect}.frag.bin"),mut fs)
     if a < 20i64 || b < 20i64 || a > 16384i64 || b > 16384i64 { return 0u32 }
     let desc = marrow.encode_material_desc(3u8,1u8,6u8,false,true,false,1u8,0u32)
     marrow.Gpu.material_create(desc,vs[0u64..a.to_u64()],fs[0u64..b.to_u64()])
@@ -53,7 +53,7 @@ priv fn preview_controller(mut scene: Scene) needs { marrow.Gpu, marrow.Assets, 
     else { return }
     let dim = marrow.WorldRead.player_dim(id)
     let .Some(w) = marrow.WorldRead.world_info(dim) else { return }
-    if scene.preview == 0u32 { scene.preview = preview_material() }
+    if scene.preview == 0u32 { scene.preview = effect_material("hologram") }
     if scene.preview == 0u32 { return }
     let valid = placement_clear(ray,dim,x,y,z)
     let seconds = (w.game_time%100000i64).to_f32()/20.0f32
