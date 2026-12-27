@@ -36,7 +36,7 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | MultiblockStructure | structure, lifecycle | Controller footprints, clearance, rollback and loaded chunks. |
 | ClientSubscribeSphereMessage | menu, persistence | Validated session and sender. Server resolves the ID instead of accepting arbitrary IDs. |
 | DysonSphereSyncMessage | menu | Four-tick refresh and initial snapshot scoped to the viewer. No unrelated sphere or subscriber records. |
-| NumberUtils | screen | Grouping, ratios and suffixes. JVM locale-specific separators remain open. |
+| NumberUtils | screen | Grouping, ratios and suffixes. Local post-alpha build matches Java DecimalFormat at tested binary halfway cases for power and progress. Marrow 0.3.18 with Blood 0.0.25 passed 68 automated tests and strict wiring. In-world display remains unverified. JVM locale-specific separators remain open. |
 | ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. Menu v5 transports verified component patches to the owner. No global client copy of private records. |
 | DysonSphereProgressSavedData | persistence, commands | Indexed UUID and named operator records. Legacy detached records need a new reference to become enumerable. |
 | DysonSphereStructure | lib, power | Counts, generation and consumption. Extreme integer behavior needs further comparison. |

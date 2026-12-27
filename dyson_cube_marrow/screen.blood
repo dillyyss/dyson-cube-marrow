@@ -95,11 +95,31 @@ priv fn grouped(n: u32) -> str {
     }
     std.text.from_utf8_slice(out.view_of()) catch { _ => "" }
 }
+// DecimalFormat rounds the binary double, not the mathematical fraction.
+// At decimal midpoints compare the fractional significand with the exact
+// half step. Scale both sides together before converting to integers.
+// The largest denominator here is 2000, so 53 significant bits fit in u64
+// after multiplication. Keep Java's divide-then-multiply progress order.
+priv fn display_midpoint_up(n: u64,d: u64,scale: u64,q: u64) -> bool {
+    let value: f64 = if scale == 1000u64 {
+        (n/100u64).to_f64()/d.to_f64()*100.0f64
+    } else { n.to_f64()/d.to_f64() }
+    let fraction: f64 = value-(q/scale).to_f64()
+    let target: u64 = (q%scale)*2u64+1u64
+    let denominator: u64 = 2u64*scale
+    while target < denominator {
+        target *= 2u64
+        fraction *= 2.0f64
+    }
+    let actual = (fraction*4503599627370496.0f64).to_u64()*denominator
+    let exact = target*4503599627370496u64
+    actual > exact || (actual == exact && q%2u64 == 1u64)
+}
 priv fn decimal_ratio(n: u64,d: u64,scale: u64) -> str {
     if d == 0u64 { return "" }
     let q: u64 = n*scale/d
     let twice: u64 = 2u64*((n*scale)%d)
-    if twice > d || (twice == d && q%2u64 == 1u64) { q += 1u64 }
+    if twice > d || (twice == d && display_midpoint_up(n,d,scale,q)) { q += 1u64 }
     let whole: u64 = q/scale
     let tail: u64 = q%scale
     if tail == 0u64 { return "${whole}" }
@@ -339,4 +359,17 @@ test "menu snapshots reject previous opens and compact updates preserve sphere v
     p[16] = 65u8
     assert !receive_panel(mut panel,p[0u64..34u64])
     assert panel.packet[40] == 2u8
+}
+
+test "Java DecimalFormat power and progress halfway cases" {
+    let power: [str; 10] = ["1.1K","1.1K","1.2K","1.4K","1.4K","1.6K","1.6K","1.8K","1.9K","1.9K"]
+    let progress: [str; 10] = ["0.001","0.002","0.003","0.003","0.005","0.006","0.006","0.007","0.009","0.009"]
+    let i = 0u64
+    while i < 10u64 {
+        assert abbreviated(1050u32+i.to_u32()*100u32) == power[i]
+        assert decimal_ratio((2u64*i+1u64)*100u64,200000u64,1000u64) == progress[i]
+        i += 1u64
+    }
+    assert abbreviated(1150000u32) == "1.1M"
+    assert abbreviated(1050000000u32) == "1.1B"
 }
