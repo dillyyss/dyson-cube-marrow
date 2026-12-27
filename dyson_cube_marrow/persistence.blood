@@ -27,6 +27,7 @@ pub fn load_sphere(hi: u64,lo: u64) -> Option<Sphere> needs { marrow.Save } {
 }
 pub fn save_sphere(hi: u64,lo: u64,s: Sphere) -> bool needs { marrow.Save } {
     let .Some((b,_)) = record_read(hi,lo,1u32) else { return false }
+    if !catalog_add(0u8,hi,lo) { return false }
     wire.put_u32_le(mut b,24u64,s.beams)
     wire.put_u32_le(mut b,28u64,s.sails)
     wire.put_u32_le(mut b,32u64,s.stored)

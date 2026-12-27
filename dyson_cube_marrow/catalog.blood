@@ -1,0 +1,164 @@
+namespace dyson_cube_marrow
+
+// A full page implies a possible successor. No separate tail pointer can go stale.
+// Entries point at identity-checked records, never at controller slots.
+priv fn catalog_key(page: u32) -> u64 {
+    prim.id_hash_full("dysoncubeproject/sphere_index/v1/${page}")
+}
+priv fn catalog_page(page: u32) -> Option<([u8; 1552],u64)> needs { marrow.Save } {
+    let b: [u8; 1552] = [0u8; 1552]
+    let n = marrow.Save.load_blob(catalog_key(page),mut b)
+    if n == -1i64 {
+        wire.put_u32_le(mut b,0u64,0x31494344u32)
+        wire.put_u32_le(mut b,4u64,page)
+        return .Some((b,0u64))
+    }
+    if n != 1552i64 || wire.get_u32_le(b,0u64) != 0x31494344u32 || wire.get_u32_le(b,4u64) != page { return .None }
+    let count = wire.get_u32_le(b,8u64).to_u64()
+    if count == 0u64 || count > 64u64 { return .None }
+    for i in 0u64..count {
+        let p = 16u64+i*24u64
+        let a = wire.get_u64_le(b,p+8u64)
+        let z = wire.get_u64_le(b,p+16u64)
+        if b[p] > 1u8 || (b[p] == 1u8 && z != 0u64) || (a == 0u64 && z == 0u64) { return .None }
+    }
+    .Some((b,count))
+}
+priv fn catalog_add(kind: u8,a: u64,z: u64) -> bool needs { marrow.Save } {
+    if kind > 1u8 || (a == 0u64 && z == 0u64) || (kind == 1u8 && z != 0u64) { return false }
+    for page in 0u32..1024u32 {
+        let .Some((b,count)) = catalog_page(page) else { return false }
+        for i in 0u64..count {
+            let p = 16u64+i*24u64
+            if b[p] == kind && wire.get_u64_le(b,p+8u64) == a && wire.get_u64_le(b,p+16u64) == z { return true }
+        }
+        if count == 64u64 { continue }
+        let p = 16u64+count*24u64
+        b[p] = kind
+        wire.put_u64_le(mut b,p+8u64,a)
+        wire.put_u64_le(mut b,p+16u64,z)
+        wire.put_u32_le(mut b,8u64,count.to_u32()+1u32)
+        return marrow.Save.save_blob(catalog_key(page),b)
+    }
+    false
+}
+priv fn indexed_name(key: u64) -> Option<str> needs { marrow.Save } {
+    let b: [u8; 536] = [0u8; 536]
+    if marrow.Save.load_blob(key,mut b) != 536i64 || wire.get_u32_le(b,0u64) != 0x314D4344u32 { return .None }
+    let n = wire.get_u32_le(b,4u64).to_u64()
+    if n == 0u64 || n > 512u64 { return .None }
+    let name = std.text.from_utf8_slice(b[24u64..24u64+n]) catch { _ => return .None }
+    if prim.id_hash_full("dysoncubeproject/named/${name}") != key { return .None }
+    .Some(name)
+}
+priv fn generate_index(c: Rules) needs { marrow.Save } {
+    for page in 0u32..1024u32 {
+        let .Some((b,count)) = catalog_page(page) else { return }
+        for i in 0u64..count {
+            let p = 16u64+i*24u64
+            let hi = wire.get_u64_le(b,p+8u64)
+            let lo = wire.get_u64_le(b,p+16u64)
+            if b[p] == 1u8 {
+                let .Some(name) = indexed_name(hi) else { continue }
+                let .Some(r) = named_record(name) else { continue }
+                let power = wire.get_u32_le(r,12u64)*c.per_sail
+                if wire.get_u32_le(r,16u64) == power && wire.get_u32_le(r,20u64) == 0u32 { continue }
+                wire.put_u32_le(mut r,16u64,power)
+                wire.put_u32_le(mut r,20u64,0u32)
+                let _ = marrow.Save.save_blob(hi,r)
+            } else {
+                let .Some((r,exists)) = record_read(hi,lo,1u32) else { continue }
+                if !exists { continue }
+                let power = wire.get_u32_le(r,28u64)*c.per_sail
+                if wire.get_u32_le(r,32u64) == power && wire.get_u32_le(r,36u64) == 0u32 { continue }
+                wire.put_u32_le(mut r,32u64,power)
+                wire.put_u32_le(mut r,36u64,0u32)
+                let _ = marrow.Save.save_blob(record_key(hi,lo,1u32),r)
+            }
+        }
+        if count < 64u64 { return }
+    }
+}
+
+priv fn catalog_words() -> str needs { marrow.Save } {
+    let words = std.bytes.Bytes.new()
+    let added = 0u32
+    for page in 0u32..1024u32 {
+        let .Some((b,count)) = catalog_page(page) else { break }
+        for i in 0u64..count {
+            let p = 16u64+i*24u64
+            let hi = wire.get_u64_le(b,p+8u64)
+            let lo = wire.get_u64_le(b,p+16u64)
+            let name: str = ""
+            if b[p] == 1u8 {
+                let .Some(raw) = indexed_name(hi) else { continue }
+                let escaped = std.bytes.Bytes.new()
+                escaped.push_byte(34u8)
+                let valid = true
+                for j in 0u64..raw.len() {
+                    let ch = raw.byte(j)
+                    if ch < 32u8 || ch == 127u8 || (j > 0u64 && raw.byte(j-1u64) == 194u8 && ch >= 128u8 && ch <= 159u8) { valid = false; break }
+                    if ch == 34u8 || ch == 92u8 { escaped.push_byte(92u8) }
+                    escaped.push_byte(ch)
+                }
+                if !valid { continue }
+                escaped.push_byte(34u8)
+                name = std.text.from_utf8_slice(escaped.view_of()) catch { _ => continue }
+                if name.len() > 128u64 { continue }
+            } else {
+                let .Some((_,exists)) = record_read(hi,lo,1u32) else { continue }
+                if !exists { continue }
+                name = sphere_text(hi,lo)
+            }
+            for j in 0u64..name.len() { words.push_byte(name.byte(j)) }
+            words.push_byte(10u8)
+            added += 1u32
+            if added >= 128u32 { break }
+        }
+        if added >= 128u32 || count < 64u64 { break }
+    }
+    std.text.from_utf8_slice(words.view_of()) catch { _ => "" }
+}
+
+test "detached UUID generation survives reload and does not duplicate catalog entries" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        let s = Sphere { beams:10u32,sails:4u32,stored:3u32,consumed:77u32 }
+        assert save_sphere(8u64,9u64,s)
+        assert save_sphere(8u64,9u64,s)
+        assert on_world_load()
+        generate_index(defaults())
+        let .Some(v) = load_sphere(8u64,9u64) else { assert false; return }
+        assert v.stored == 80u32 && v.consumed == 0u32 && v.beams == 10u32
+        let .Some((_,count)) = catalog_page(0u32) else { assert false; return }
+        assert count == 1u64
+        let id = sphere_text(8u64,9u64)
+        assert catalog_words() == "${id}\n"
+    }
+}
+test "catalog rolls over a page and refuses malformed metadata" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        for i in 1u64..66u64 { assert catalog_add(0u8,1u64,i) }
+        assert catalog_add(0u8,1u64,65u64)
+        let .Some((_,count)) = catalog_page(1u32) else { assert false; return }
+        assert count == 1u64
+        assert marrow.Save.save_blob(catalog_key(0u32),[9u8,1u8])
+        assert !catalog_add(0u8,2u64,7u64)
+        assert catalog_page(0u32).is_none()
+    }
+}
+test "named operator spheres regenerate separately and preserve quoted suggestions" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        assert apply_operator(4u8,"dysoncubeproject set beams 'alpha two' 5") is .Some(_)
+        assert apply_operator(4u8,"dysoncubeproject set panels 'alpha two' 3") is .Some(_)
+        generate_index(defaults())
+        let .Some(b) = named_record("alpha two") else { assert false; return }
+        assert wire.get_u32_le(b,16u64) == 60u32
+        assert catalog_words() == "\"alpha two\"\n"
+    }
+}

@@ -83,6 +83,7 @@ priv fn install_machine(m: Machine,actor: u32,child: u32) -> bool needs { marrow
         if structure_child(m.receiver,x,y,z) && !marrow.WorldRead.player_may_interact(actor,m.dim,m.x+x,m.y+y,m.z+z) { return false }
     }
     let .Some((_,exists)) = record_read(m.hi,m.lo,1u32) else { return false }
+    if exists && !catalog_add(0u8,m.hi,m.lo) { return false }
     if !exists && !save_sphere(m.hi,m.lo,empty_sphere()) { return false }
     if !m.receiver && !reset_rail(slot,m) { return false }
     encode_machine(mut data,slot,m)
@@ -118,9 +119,9 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
     let .Some(child) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return 0u64 }
     if child == 0u32 || child == marrow.BLOCK_UNLOADED { return 0u64 }
     let c: Rules = server_rules()
-    suggest_spheres(data)
+    suggest_spheres()
     advancement_tick(c)
-    generation_pass(data,c)
+    generate_index(c)
     let changed: bool = false
     let live: u64 = 0u64
     for i in 0u64..128u64 {

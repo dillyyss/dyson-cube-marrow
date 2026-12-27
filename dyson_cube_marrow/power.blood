@@ -55,23 +55,6 @@ priv fn receiver_tick(mut data: [u8],at: u64,m: Machine,c: Rules) -> bool needs 
     wire.put_u32_le(mut data,offset,buffer)
     buffer != before
 }
-priv fn generation_pass(data: [u8],c: Rules) needs { marrow.Save } {
-    for i in 0u64..128u64 {
-        let at: u64 = 8u64+i*40u64
-        if data[at] == 0u8 { continue }
-        let m: Machine = machine_at(data,at)
-        let seen: bool = false
-        for j in 0u64..i {
-            let p: u64 = 8u64+j*40u64
-            if data[p] != 0u8 && wire.get_u64_le(data,p+24u64) == m.hi && wire.get_u64_le(data,p+32u64) == m.lo { seen = true; break }
-        }
-        if seen { continue }
-        let .Some(s) = load_sphere(m.hi,m.lo) else { continue }
-        let next: Sphere = generate(s,c)
-        if s.stored != next.stored || s.consumed != 0u32 { let _: bool = save_sphere(m.hi,m.lo,next) }
-    }
-}
-
 test "vanilla solar curve wraps at noon and separates day from midnight" {
     let w: marrow.WorldInfo = marrow.world_info_empty()
     w.day_time = 6000i64
@@ -101,7 +84,7 @@ test "shared generation, limited energy sink and persisted remainder" {
         encode_machine(mut d,8u64,a)
         encode_machine(mut d,48u64,b)
         assert save_sphere(a.hi,a.lo,Sphere { beams: 1u32,sails: 5u32,stored: 0u32,consumed: 0u32 })
-        generation_pass(d,defaults())
+        generate_index(defaults())
         assert overworld(0i32)
         assert marrow.WorldWrite.port_register(0i32,4i32,59i32,4i32,1u8,marrow.PORT_DOMAIN_ENERGY,marrow.PORT_ACCESS_BOTH,37i64)
         let _: bool = receiver_tick(mut d,8u64,a,defaults())
@@ -110,7 +93,7 @@ test "shared generation, limited energy sink and persisted remainder" {
         assert wire.get_u32_le(saved,28u64) == 63u32
         assert !receiver_tick(mut d,48u64,b,defaults())
         assert wire.get_u32_le(d,68u64) == 0u32
-        generation_pass(d,defaults())
+        generate_index(defaults())
         assert receiver_tick(mut d,48u64,b,defaults())
         assert wire.get_u32_le(d,68u64) == 100u32
     }

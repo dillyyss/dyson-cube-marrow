@@ -27,27 +27,12 @@ priv fn sphere_text(hi: u64,lo: u64) -> str {
     }
     std.text.from_utf8_slice(out.view_of()) catch { _ => "" }
 }
-priv fn suggest_spheres(d: [u8]) needs { marrow.Core, marrow.WorldRead } {
+priv fn suggest_spheres() needs { marrow.Save, marrow.Core, marrow.WorldRead } {
     if marrow.Core.tick()%40u64 != 0u64 { return }
     let ids: [u32; 1024] = [0u32; 1024]
     let n = std.num.min(1024u32,marrow.WorldRead.player_list(mut ids))
     if n == 0u32 { return }
-    let words = std.bytes.Bytes.new()
-    for i in 0u64..128u64 {
-        let at = 8u64+i*40u64
-        if d[at] == 0u8 { continue }
-        let m = machine_at(d,at)
-        let duplicate: bool = false
-        for j in 0u64..i {
-            let p = 8u64+j*40u64
-            if d[p] != 0u8 && wire.get_u64_le(d,p+24u64) == m.hi && wire.get_u64_le(d,p+32u64) == m.lo { duplicate = true; break }
-        }
-        if duplicate { continue }
-        let name = sphere_text(m.hi,m.lo)
-        for k in 0u64..name.len() { words.push_byte(name.byte(k)) }
-        words.push_byte(10u8)
-    }
-    let names = std.text.from_utf8_slice(words.view_of()) catch { _ => return }
+    let names = catalog_words()
     for i in 0u64..n.to_u64() {
         if ids[i] != 0u32 && marrow.WorldRead.player_perm_level(ids[i]) == 4u8 {
             let _ = marrow.Core.command_suggestions_set("dysoncubeproject","sphereId",ids[i],names)
@@ -147,6 +132,7 @@ priv fn apply_operator(level: u8,line: str) -> Option<str> needs { marrow.Save }
         let .Some(b) = named_record(name) else { return .None }
         wire.put_u32_le(mut b,8u64,s.beams)
         wire.put_u32_le(mut b,12u64,s.sails)
+        if !catalog_add(1u8,prim.id_hash_full("dysoncubeproject/named/${name}"),0u64) { return .None }
         if !marrow.Save.save_blob(prim.id_hash_full("dysoncubeproject/named/${name}"),b) { return .None }
     }
     if add {

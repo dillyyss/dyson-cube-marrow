@@ -30,6 +30,18 @@ priv fn parse_rules(raw: [u8]) -> Option<Rules> {
         receiver_buffer: values[4], ejector_buffer: values[5], ejector_cost: values[6] })
 }
 pub fn on_world_load() -> bool needs { marrow.Core, marrow.Save, marrow.Files } {
+    marrow.state_drop_server<Scene>()
+    if directory_read() is .Some(data) {
+        for i in 0u64..128u64 {
+            let at = 8u64+i*40u64
+            if data[at] == 0u8 { continue }
+            let m = machine_at(data,at)
+            if !catalog_add(0u8,m.hi,m.lo) {
+                marrow.Core.log(marrow.LogLevel.Warn,"Dyson Cube could not index an existing sphere")
+                break
+            }
+        }
+    }
     let raw: [u8; 4096] = [0u8; 4096]
     let n: i64 = marrow.Files.read("Config.json",mut raw)
     if n > 0i64 && n <= 4096i64 {
