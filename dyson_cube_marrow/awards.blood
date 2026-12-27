@@ -13,7 +13,10 @@ priv fn award_player(id: u32,c: Rules) -> u32 needs { marrow.Save, marrow.WorldR
     for i in 0u64..6u64 {
         if (mask & (1u32 << i.to_u32())) == 0u32 { continue }
         let n: u32 = amounts[i]
-        if marrow.WorldWrite.grant_advancement(id,"dysoncubeproject:main/em_railejector_controller/${n}","impossible") { sent += 1u32 }
+        let key: str = "dysoncubeproject:main/em_railejector_controller/${n}"
+        // Consult the server every pass so revocations and data reloads take effect.
+        if marrow.WorldRead.player_has_advancement(id,key) != .Some(false) { continue }
+        if marrow.WorldWrite.grant_advancement(id,key,"") { sent += 1u32 }
     }
     sent
 }
@@ -38,11 +41,24 @@ test "milestones require an explicit active subscription" {
         st.players[0u64].uuid_hi = 7u64
         st.players[0u64].uuid_lo = 8u64
     })
+    marrow.sim_register_advancement(sim,"dysoncubeproject:main/em_railejector_controller/5")
+    marrow.sim_register_advancement(sim,"dysoncubeproject:main/em_railejector_controller/15")
     provide { marrow.SimHost(sim) } {
         assert save_sphere(7u64,8u64,Sphere { beams:5000000u32,sails:12500000u32,stored:0u32,consumed:0u32 })
         assert award_player(1u32,defaults()) == 0u32
         assert store_subscription(7u64,8u64,7u64,8u64)
-        assert award_player(1u32,defaults()) == 3u32
+        assert award_player(1u32,defaults()) == 2u32
+        assert award_player(1u32,defaults()) == 0u32
+    }
+    marrow.sim_register_advancement(sim,"dysoncubeproject:main/em_railejector_controller/25")
+    provide { marrow.SimHost(sim) } {
+        assert award_player(1u32,defaults()) == 1u32
+        assert award_player(1u32,defaults()) == 0u32
+    }
+    marrow.sim_set_player_advancement(sim,1u32,"dysoncubeproject:main/em_railejector_controller/15",false)
+    provide { marrow.SimHost(sim) } {
+        assert award_player(1u32,defaults()) == 1u32
+        assert award_player(1u32,defaults()) == 0u32
         assert unsubscribe(7u64,8u64)
         assert award_player(1u32,defaults()) == 0u32
     }

@@ -25,7 +25,8 @@ priv struct Scene {
     pub world_epoch: u64
     pub dim_epoch: u64
     pub epoch: u64
-    pub attempted: bool
+    pub parts_ready: bool
+    pub retry_parts: u64
     pub electric: u32
     pub jitter: u64
     pub beam: u32
@@ -33,7 +34,7 @@ priv struct Scene {
     pub panel: Panel
 }
 priv fn new_scene() -> Scene {
-    Scene { slots:[idle_motion(); 128],meshes:[0u32; 6],textures:[0u32; 6],world_epoch:0u64,dim_epoch:0u64,epoch:0u64,attempted:false,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
+    Scene { slots:[idle_motion(); 128],meshes:[0u32; 6],textures:[0u32; 6],world_epoch:0u64,dim_epoch:0u64,epoch:0u64,parts_ready:false,retry_parts:0u64,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
 }
 priv fn advance_pose(mut v: Motion,w: marrow.WorldInfo) {
     let angle: f32 = solar_phase(w.day_time)*360.0f32
@@ -144,6 +145,7 @@ priv fn load_parts(mut scene: Scene) needs { marrow.Gpu, marrow.Assets } {
     let names: [str; 6] = ["em_railejector_base","em_railejector_gun","ray_receiver_base","ray_receiver_plate","ray_receiver_lens_stands","ray_receiver_lens"]
     let raw: [u8; 16384] = [0u8; 16384]
     for i in 0u64..6u64 {
+        if scene.meshes[i] != 0u32 { continue }
         let part: str = names[i]
         let tex: str = if i == 0u64 { "em_railejector_controller" } else if i == 4u64 { "ray_receiver_lens" } else { part }
         let path: u64 = prim.id_hash_full("assets/dysoncubeproject/models/block/${part}.json")
@@ -162,7 +164,10 @@ priv fn load_parts(mut scene: Scene) needs { marrow.Gpu, marrow.Assets } {
         scene.meshes[i] = id
         scene.textures[i] = texture
     }
-    scene.attempted = true
+    scene.parts_ready = true
+    for i in 0u64..6u64 {
+        if scene.meshes[i] == 0u32 { scene.parts_ready = false; break }
+    }
 }
 priv fn release_parts(mut scene: Scene) needs { marrow.Gpu } {
     for i in 0u64..6u64 {
@@ -171,7 +176,15 @@ priv fn release_parts(mut scene: Scene) needs { marrow.Gpu } {
         scene.meshes[i] = 0u32
         scene.textures[i] = 0u32
     }
-    scene.attempted = false
+    scene.parts_ready = false
+    scene.retry_parts = 0u64
+}
+// Neither upstream renderer overrides 1.21.1 BlockEntityRenderer.shouldRender.
+priv fn in_render_range(v: Motion,cam: marrow.CameraPose) -> bool {
+    let x = v.x.to_f64()+0.5f64-cam.x
+    let y = v.y.to_f64()+0.5f64-cam.y
+    let z = v.z.to_f64()+0.5f64-cam.z
+    x*x+y*y+z*z < 4096.0f64
 }
 pub fn on_world_render_instanced() -> u32 needs { marrow.Ui, marrow.Core, marrow.WorldRead, marrow.Gpu, marrow.Assets } {
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return 0u32 }
@@ -184,8 +197,12 @@ pub fn on_world_render_instanced() -> u32 needs { marrow.Ui, marrow.Core, marrow
     let count: u32 = 0u32
     for i in 0u64..128u64 {
         if lease.value.slots[i].kind == 0u8 { continue }
-        if !lease.value.attempted { load_parts(mut lease.value) }
         let v: Motion = lease.value.slots[i].clone()
+        if !in_render_range(v,cam) { continue }
+        if !lease.value.parts_ready && marrow.Core.tick() >= lease.value.retry_parts {
+            load_parts(mut lease.value)
+            lease.value.retry_parts = marrow.Core.tick()+20u64
+        }
         if v.kind == 1u8 && (v.shot != 0u64 || v.charge > 35u8) { render_launch(mut lease.value,v) }
         let (block,sky) = marrow.WorldRead.light_at(v.dim,v.x,v.y,v.z)
         let start: u64 = if v.kind == 1u8 { 0u64 } else { 2u64 }
@@ -227,6 +244,7 @@ priv fn refresh_identity(mut scene: Scene,id: marrow.WorldIdentity) {
     scene.dim_epoch = id.dim_epoch
     scene.panel = blank_panel()
     scene.jitter = 0u64
+    scene.retry_parts = 0u64
     for i in 0u64..128u64 { scene.slots[i] = idle_motion() }
 }
 
@@ -294,4 +312,24 @@ test "fixed dimension clocks move machine poses without permitting solar generat
         advance_pose(mut v,end)
         assert v.pitch == 269.0f32
     }
+}
+
+test "controller view distance uses camera to block center and strict 64 block radius" {
+    let v = idle_motion()
+    v.x = -3000000i32
+    v.y = 70i32
+    v.z = 123i32
+    let cam = marrow.camera_pose_empty()
+    cam.x = -2999999.5f64
+    cam.y = 134.5f64
+    cam.z = 123.5f64
+    assert !in_render_range(v,cam)
+    cam.y = 134.499f64
+    assert in_render_range(v,cam)
+    cam.z += 1.0f64
+    assert !in_render_range(v,cam)
+    cam.y = 70.5f64
+    cam.z = 123.5f64
+    cam.x -= 64.0f64
+    assert !in_render_range(v,cam)
 }

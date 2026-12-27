@@ -4,7 +4,7 @@ priv const MACHINE_SCREEN: u16 = 0x4443u16
 priv fn target_machine(d: [u8],dim: i32,x: i32,y: i32,z: i32) -> Option<(u64,Machine)> needs { marrow.WorldRead } {
     for i in 0u64..128u64 {
         let at: u64 = 8u64+i*40u64
-        if d[at] == 0u8 { continue }
+        if d[at] == 0u8 || d[at+2u64] != 0u8 { continue }
         let m: Machine = machine_at(d,at)
         if m.dim != dim || m.x != x || m.y != y || m.z != z { continue }
         if !footprint_loaded(m) { return .None }
@@ -48,7 +48,7 @@ priv fn owns_cell(m: Machine,x: i32,y: i32,z: i32) -> bool {
 priv fn owner_position(d: [u8],ev: marrow.EventContext) -> Option<(i32,i32,i32)> {
     for i in 0u64..128u64 {
         let at: u64 = 8u64+i*40u64
-        if d[at] == 0u8 { continue }
+        if d[at] == 0u8 || d[at+2u64] != 0u8 { continue }
         let m: Machine = machine_at(d,at)
         if m.dim == ev.dim && structure_child(m.receiver,ev.x-m.x,ev.y-m.y,ev.z-m.z) { return .Some((m.x,m.y,m.z)) }
     }

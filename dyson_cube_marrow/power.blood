@@ -3,12 +3,18 @@ namespace dyson_cube_marrow
 // Vanilla 1.21.1 DimensionType.timeOfDay and Level.updateSkyBrightness.
 // Only apply the overworld curve where the dimension is identified.
 pub fn solar_phase(ticks: i64) -> f32 {
-    let d: f64 = (((ticks%24000i64)+42000i64)%24000i64).to_f64()/24000.0f64
-    ((2.0f64*d+0.5f64-0.5f64*std.f64.cos(d*3.141592653589793f64))/3.0f64).to_f32()
+    // DimensionType casts the numerator before the final division.
+    let raw = ticks.to_f64()/24000.0f64-0.25f64
+    let d = raw-std.f64.floor(raw)
+    let correction = 0.5f64-std.f64.cos(d*3.141592653589793f64)/2.0f64
+    (2.0f64*d+correction).to_f32()/3.0f32
 }
 priv fn daylight(w: marrow.WorldInfo) -> bool {
+    // Mth.cos indexes the game's 65536-entry float sine table.
     let angle: f32 = solar_phase(w.day_time)*6.2831855f32
-    let light: f64 = std.num.max(0.0f64,std.num.min(1.0f64,0.5f64+2.0f64*std.f32.cos(angle).to_f64()))
+    let index = (angle*10430.378f32+16384.0f32).to_u32() & 65535u32
+    let cosine = std.f64.sin(index.to_f64()*3.141592653589793f64*2.0f64/65536.0f64).to_f32()
+    let light: f64 = std.num.max(0.0f64,std.num.min(1.0f64,0.5f64+2.0f64*cosine.to_f64()))
     let wet: f64 = 1.0f64-(w.rain*5.0f32).to_f64()/16.0f64
     let storm: f64 = 1.0f64-(w.thunder*5.0f32).to_f64()/16.0f64
     (1.0f64-light*wet*storm)*11.0f64 < 4.0f64
@@ -199,4 +205,24 @@ test "legacy receiver migration is idempotent and cannot restore already withdra
         assert on_world_load()
         assert balance(after,8u64) == .Some(19u32)
     }
+}
+
+test "1.21.1 solar phase and daylight boundaries across a complete day" {
+    let w = marrow.world_info_empty()
+    let sum = 0u64
+    for t in 0i64..24000i64 {
+        w.day_time = t
+        sum += solar_phase(t).to_bits().to_u64()
+        assert daylight(w) == (t < 12542i64 || t >= 23460i64)
+    }
+    assert sum == 25245864759693u64
+    w.rain = 0.2f32
+    w.day_time = 12464i64
+    assert daylight(w)
+    w.day_time += 1i64
+    assert !daylight(w)
+    w.day_time = 23535i64
+    assert !daylight(w)
+    w.day_time += 1i64
+    assert daylight(w)
 }

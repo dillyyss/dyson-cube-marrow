@@ -34,7 +34,7 @@ pub fn on_port_io() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldW
     let .Some(data) = directory_read() else { return false }
     for i in 0u64..128u64 {
         let at: u64 = 8u64+i*40u64
-        if data[at] == 0u8 { continue }
+        if data[at] == 0u8 || data[at+2u64] != 0u8 { continue }
         let m: Machine = machine_at(data,at)
         if m.dim != r.dim || m.x != r.x || m.z != r.z { continue }
         if m.y == r.y {

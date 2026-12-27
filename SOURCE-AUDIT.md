@@ -13,7 +13,7 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | MultiblockStructureBlock | lifecycle, collision | Split collision, child picking, removal. Check empty shape handling. |
 | RayReceiverControllerBlock | structure, collision | Tall placement and shapes. Check live selection. |
 | EMRailEjectorBlockEntity | rail, tracking, ports, menu | Progress, cargo, bottom extraction and launch rollback. Machine cargo overrides remain open. Source container scatter uses a separate RNG. |
-| MultiblockStructureBlockEntity | lifecycle, menu, ports | Child forwarding. Break overlay forwarding remains open. |
+| MultiblockStructureBlockEntity | lifecycle, menu, ports | Committed child and controller removals invalidate menus and ports before loaded cleanup, including same-state replacement. Break overlay forwarding remains open. |
 | RayReceiverBlockEntity | power, tracking, ports, sound | Sky, rain, migrated FE balances, partial output refunds, tracking and client timing. Custom dimensions and transfer failure handling remain open. |
 | ClientSetup | render, preview, screen | Client hooks. Resource reload and host timing require comparison. |
 | DCPExtraModels | render, pending-models | Six parts. Projectile model needs block/cannon, absent in both source and release. |
@@ -24,9 +24,9 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | UnsubscribeDysonGuiAddon | screen, menu | Clears explicit subscription. |
 | HologramRender | preview | Both hands and boxes. Validate placement colors on all faces. |
 | SkyRender | excluded | User excluded the sun overlay. |
-| EMRailEjectorRender | render, launch | Beam, rings and arcs. Local random stream, projectile and distance differences remain. |
-| RayReceiverRender | render | Lens and mount transforms. Compare live pivot, lighting and distance. |
-| DCPAdvancementProvider | awards, data | Root and milestones. Verify duplicate grant and revocation semantics. |
+| EMRailEjectorRender | render, launch | Beam, rings and arcs. Default strict 64-block camera radius applied. Local random stream differs. Missing cannon texture is an upstream omission. |
+| RayReceiverRender | render | Lens and mount transforms. Default 64-block radius applied. Compare live pivot and lighting. |
+| DCPAdvancementProvider | awards, data | Root and milestones. Server completion checks skip missing and completed milestones and award remaining criteria after revocation. Simulator covers registration changes and repeated passes. |
 | DCPBlockstateProvider | items, assets | Models and resource registration. Verify live reload. |
 | DCPBlockTagsProvider | data | Check mining tags against 26.4.1 tools. |
 | DCPLangItemProvider | assets, screen | Six language resources. Locale and fallback behavior need comparison. |

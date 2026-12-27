@@ -22,7 +22,7 @@ priv fn directory_read() -> Option<[u8; 5128]> needs { marrow.Save } {
     if size != 5128i64 || wire.get_u64_le(data,0u64) != DIRECTORY { return .None }
     for i in 0u64..128u64 {
         let at: u64 = 8u64+i*40u64
-        if data[at] > 2u8 { return .None }
+        if data[at] > 2u8 || data[at+2u64] > 2u8 { return .None }
         if data[at] != 0u8 && wire.get_u64_le(data,at+24u64) == 0u64 && wire.get_u64_le(data,at+32u64) == 0u64 { return .None }
     }
     .Some(data)
@@ -34,6 +34,7 @@ priv fn machine_at(data: [u8],at: u64) -> Machine {
 }
 priv fn encode_machine(mut data: [u8],at: u64,m: Machine) {
     wire.put_u32_le(mut data,at+20u64,0u32)
+    data[at+2u64] = 0u8
     data[at] = if m.receiver { 2u8 } else { 1u8 }
     wire.put_i32_le(mut data,at+4u64,m.dim)
     wire.put_i32_le(mut data,at+8u64,m.x)
@@ -111,6 +112,30 @@ priv fn bind_placement(ev: marrow.EventContext,receiver: bool) -> bool needs { m
     install_machine(Machine { dim: ev.dim,x: ev.x,y: ev.y,z: ev.z,receiver: receiver,hi: owner,lo: low },ev.player_id,child)
 }
 
+// Reserved directory byte 2 records a committed removal even if an
+// identical state reappears before reconciliation. A removed controller
+// takes precedence over a child so we never break its replacement.
+pub fn on_block_break_committed(ev: marrow.BlockBreakCommittedEvent) -> bool needs { marrow.WorldRead, marrow.Save } {
+    let child = ev.block_hash == prim.id_hash_full("dysoncubeproject:multiblock_structure")
+    let receiver = ev.block_hash == prim.id_hash_full("dysoncubeproject:ray_receiver_controller")
+    if !child && !receiver && ev.block_hash != prim.id_hash_full("dysoncubeproject:em_railejector_controller") { return false }
+    let .Some(data) = directory_read() else { return false }
+    for i in 0u64..128u64 {
+        let at = 8u64+i*40u64
+        if data[at] == 0u8 { continue }
+        let m = machine_at(data,at)
+        if ev.dim != m.dim { continue }
+        if child {
+            if !structure_child(m.receiver,ev.x-m.x,ev.y-m.y,ev.z-m.z) { continue }
+        } else if receiver != m.receiver || ev.x != m.x || ev.y != m.y || ev.z != m.z { continue }
+        let reason = if child { 1u8 } else { 2u8 }
+        if data[at+2u64] >= reason { return true }
+        data[at+2u64] = reason
+        return marrow.Save.save_blob(DIRECTORY,data)
+    }
+    false
+}
+
 // Reconcile only after the host has committed a controller removal. A vetoed
 // break leaves the original controller intact and must leave its children too.
 pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
@@ -124,6 +149,7 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
     suggest_spheres()
     advancement_tick(c)
     generate_index(c)
+    let cleared: [bool; 128] = [false; 128]
     let changed: bool = false
     let live: u64 = 0u64
     for i in 0u64..128u64 {
@@ -135,19 +161,24 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
         let .Some(expected) = marrow.WorldRead.block_state_id(id) else { continue }
         let .Some((state,intact)) = inspect_machine(m,child) else { continue }
         if expected == 0u32 || expected == marrow.BLOCK_UNLOADED { continue }
-        if state == expected && !intact {
+        let removed = data[at+2u64]
+        if state == expected && removed != 2u8 && (!intact || removed == 1u8) {
             let origin: [i32; 3] = [m.x,m.y,m.z]
             let air: [u32; 1] = [0u32; 1]
             if marrow.WorldWrite.set_blocks(m.dim,origin,air) != 1u32 { continue }
             let _: bool = marrow.WorldWrite.drop_block_loot(m.dim,m.x,m.y,m.z,expected,0u32,marrow.TOOL_SLOT_NONE,0u64,0u32,0u32)
         }
-        if state != expected || !intact {
+        if state != expected || !intact || removed != 0u8 {
+            if marrow.state_claim_server<Scene>(|| new_scene()) is .Some(lease) {
+                lease.value.slots[i] = idle_motion()
+                marrow.state_release<Scene>(move lease)
+            }
             close_ports(m)
             if !close_viewers(m) { continue }
             if !m.receiver {
                 if !recover_cargo(at,m) { continue }
             }
-            if remove_children(m,child,54i32) { data[at] = 0u8; changed = true }
+            if remove_children(m,child,54i32) { cleared[i] = true; changed = true }
             continue
         }
 
@@ -163,7 +194,17 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
         live += 1u64
     }
 
-    if changed { let _: bool = marrow.Save.save_blob(DIRECTORY,data) }
+    if changed {
+        // Block writes may have triggered more committed events. Preserve
+        // those markers, including removals awaiting cargo recovery.
+        if directory_read() is .Some(snapshot) { let latest = snapshot.clone()
+            for j in 0u64..128u64 {
+                let pos = 8u64+j*40u64
+                if cleared[j] { latest[pos] = 0u8; latest[pos+2u64] = 0u8 }
+            }
+            let _: bool = marrow.Save.save_blob(DIRECTORY,latest)
+        }
+    }
     live
 }
 
@@ -248,4 +289,50 @@ test "stale records reserve only actual occupied cells in their own dimension" {
     b.dim = 0i32
     b.y += 1i32
     assert !overlaps(a,b)
+}
+
+test "committed removal survives replacement and never deletes the new controller" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    marrow.sim_register_block_state(sim,66u32,"dysoncubeproject:ray_receiver_controller",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    marrow.sim_register_block_state(sim,67u32,"dysoncubeproject:multiblock_structure",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    provide { marrow.SimHost(sim) } {
+        let .Some(d) = directory_read() else { assert false; return }
+        let m = Machine { dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:7u64,lo:8u64 }
+        encode_machine(mut d,8u64,m)
+        assert marrow.Save.save_blob(DIRECTORY,d)
+        let ev = marrow.BlockBreakCommittedEvent { dim:0i32,x:3i32,y:60i32,z:3i32,player_id:0u32,state_id:67u32,block_hash:prim.id_hash_full("dysoncubeproject:multiblock_structure"),held_item_hash:0u64,held_meta_id:0u32,flags:0u32 }
+        assert !on_block_break_committed(ev)
+        ev.x = 4i32
+        ev.dim = 1i32
+        assert !on_block_break_committed(ev)
+        ev.dim = 0i32
+        assert on_block_break_committed(ev)
+        let .Some(a) = directory_read() else { assert false; return }
+        assert a[10] == 1u8
+        ev.z = 4i32
+        ev.block_hash = prim.id_hash_full("dysoncubeproject:ray_receiver_controller")
+        ev.state_id = 66u32
+        assert on_block_break_committed(ev)
+        ev.block_hash = prim.id_hash_full("dysoncubeproject:multiblock_structure")
+        ev.z = 3i32
+        assert on_block_break_committed(ev)
+        let .Some(b) = directory_read() else { assert false; return }
+        assert b[10] == 2u8
+        marrow.WorldWrite.set_block(0i32,4i32,60i32,4i32,66u32)
+        for i in 0i32..45i32 {
+            let (x,y,z) = child_offset(i)
+            if structure_child(true,x,y,z) { marrow.WorldWrite.set_block(0i32,4i32+x,60i32+y,4i32+z,67u32) }
+        }
+        assert target_machine(b,0i32,4i32,60i32,4i32) is .None
+        assert on_server_tick() == 0u64
+        assert marrow.WorldRead.get_block(0i32,4i32,60i32,4i32) == 66u32
+        assert marrow.WorldRead.get_block(0i32,4i32,64i32,4i32) == 0u32
+        let .Some(cleaned) = directory_read() else { assert false; return }
+        assert cleaned[8] == 0u8
+        assert on_server_tick() == 0u64
+        encode_machine(mut b,8u64,m)
+        assert b[10] == 0u8
+    }
 }
