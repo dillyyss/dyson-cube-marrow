@@ -7,6 +7,7 @@ pub fn placement_clear(receiver: bool,dim: i32,x: i32,y: i32,z: i32) -> bool nee
 }
 priv fn clearance(receiver: bool,dim: i32,x: i32,y: i32,z: i32,controller: u32) -> bool needs { marrow.WorldRead } {
     let height: u32 = if receiver { 6u32 } else { 3u32 }
+    if !marrow.is_area_loaded(dim,x-1i32,z-1i32,x+1i32,z+1i32) { return false }
     let cells: [u32; 54] = [marrow.BLOCK_UNLOADED; 54]
     let n: u32 = marrow.WorldRead.get_blocks(dim,x-1i32,y,z-1i32,3u32,height,3u32,mut cells)
     if n != 9u32*height { return false }

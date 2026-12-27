@@ -46,12 +46,7 @@ priv fn child_offset(i: i32) -> (i32,i32,i32) {
     ((i%3i32)-1i32,i/9i32,((i/3i32)%3i32)-1i32)
 }
 priv fn footprint_loaded(m: Machine) -> bool needs { marrow.WorldRead } {
-    for i in 0i32..4i32 {
-        let x: i32 = m.x-1i32+(i%2i32)*2i32
-        let z: i32 = m.z-1i32+(i/2i32)*2i32
-        if !marrow.WorldRead.is_loaded(m.dim,x >> 4i32,z >> 4i32) { return false }
-    }
-    true
+    marrow.is_area_loaded(m.dim,m.x-1i32,m.z-1i32,m.x+1i32,m.z+1i32)
 }
 priv fn remove_children(m: Machine,child: u32,limit: i32) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
     if !footprint_loaded(m) { return false }

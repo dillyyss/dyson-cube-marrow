@@ -2,6 +2,8 @@ namespace dyson_cube_marrow
 
 priv struct Panel {
     pub packet: [u8; 42]
+    pub last_slot: u8
+    pub last_ns: u64
     pub drag: u64
     pub dragging_right: bool
     pub down: bool
@@ -9,7 +11,7 @@ priv struct Panel {
     pub age: u32
 }
 priv fn blank_panel() -> Panel {
-    Panel { packet:[0u8; 42],drag:0u64,dragging_right:false,down:true,pending:0u8,age:0u32 }
+    Panel { packet:[0u8; 42],last_slot:255u8,last_ns:0u64,drag:0u64,dragging_right:false,down:true,pending:0u8,age:0u32 }
 }
 priv fn valid_panel(p: [u8]) -> bool {
     if p.len() != 42u64 || wire.get_u32_le(p,0u64) == 0u32 || wire.get_u32_le(p,12u64) == 0u32 || wire.get_u32_le(p,28u64) == 0u32 { return false }
@@ -26,7 +28,7 @@ priv fn poll_panel() needs { marrow.Core, marrow.Ui, marrow.Net } {
     for i in 0u32..16u32 {
         let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v2"),mut buf) else { break }
         if !active || n != 42u32 || !valid_panel(buf[0u64..42u64]) { continue }
-        if wire.get_u32_le(lease.value.panel.packet,0u64) != wire.get_u32_le(buf,0u64) { lease.value.panel.pending = 0u8; lease.value.panel.drag = 0u64 }
+        if wire.get_u32_le(lease.value.panel.packet,0u64) != wire.get_u32_le(buf,0u64) { lease.value.panel.last_slot = 255u8; lease.value.panel.pending = 0u8; lease.value.panel.drag = 0u64 }
         for j in 0u64..42u64 { lease.value.panel.packet[j] = buf[j] }
         lease.value.panel.age = 0u32
     }
@@ -36,7 +38,7 @@ priv fn poll_panel() needs { marrow.Core, marrow.Ui, marrow.Net } {
     let req: [u8; 13] = [0u8; 13]
     req[0] = lease.value.panel.pending
     wire.put_u32_le(mut req,1u64,wire.get_u32_le(lease.value.panel.packet,0u64))
-    let n: u64 = if req[0] >= 114u8 { 13u64 } else { 5u64 }
+    let n: u64 = if req[0] >= 114u8 && req[0] <= 115u8 { 13u64 } else { 5u64 }
     wire.put_u64_le(mut req,5u64,lease.value.panel.drag)
     if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v2"),req[0u64..n]) {
         lease.value.panel.pending = 0u8
@@ -196,7 +198,17 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
             let sy = y+if j < 9u8 { 160.0f32 } else { 102.0f32+(j/9u8-1u8).to_f32()*18.0f32 }
             if mx >= sx && mx < sx+16.0f32 && my >= sy && my < sy+16.0f32 { slot = 1u8+j }
         }
-        if slot < 37u8 {
+        let now = marrow.Core.wall_time_ns()
+        let twice = !lease.value.panel.down && !right && !shift && slot < 37u8 &&
+            lease.value.panel.last_slot == slot && now >= lease.value.panel.last_ns &&
+            now-lease.value.panel.last_ns < 250000000u64 && lease.value.panel.pending == 0u8
+        if !lease.value.panel.down {
+            lease.value.panel.last_slot = if !right && !shift && !twice && p[40] == 0u8 { slot } else { 255u8 }
+            lease.value.panel.last_ns = now
+        }
+        if twice {
+            lease.value.panel.pending = 116u8+slot
+        } else if slot < 37u8 {
             if p[40] > 0u8 && !shift {
                 if lease.value.panel.drag == 0u64 { lease.value.panel.dragging_right = right }
                 lease.value.panel.drag = lease.value.panel.drag | (1u64 << slot.to_u64())

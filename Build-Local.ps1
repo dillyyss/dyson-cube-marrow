@@ -3,9 +3,9 @@ Push-Location $PSScriptRoot
 $previousSdk = $env:MARROW_SDK
 $previousPath = $env:Path
 try {
-    $env:MARROW_SDK = (Resolve-Path './build/tools316/unpacked').Path
-    $env:Path = "$env:MARROW_SDK/bin;$PSScriptRoot/build/tools316/blood/bin;$previousPath"
-    if ((marrow --version) -notmatch '^marrow 0\.3\.16\b' -or (blood --version) -notmatch '^blood 0\.0\.24\b') { throw 'Expected isolated Marrow 0.3.16 and Blood 0.0.24' }
+    $env:MARROW_SDK = (Resolve-Path './build/tools317/unpacked').Path
+    $env:Path = "$env:MARROW_SDK/bin;$PSScriptRoot/build/tools317/blood/bin;$previousPath"
+    if ((marrow --version) -notmatch '^marrow 0\.3\.17\b' -or (blood --version) -notmatch '^blood 0\.0\.25\b') { throw 'Expected isolated Marrow 0.3.17 and Blood 0.0.25' }
     marrow test ./dyson_cube_marrow --all-errors
     if ($LASTEXITCODE) { throw 'Core tests failed' }
     & ./Test-Models.ps1
