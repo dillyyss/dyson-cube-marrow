@@ -1,6 +1,7 @@
 namespace dyson_cube_marrow
 
 priv struct Panel {
+    pub held_meta: u32
     pub token: u64
     pub packet: [u8; 50]
     pub last_slot: u8
@@ -13,7 +14,7 @@ priv struct Panel {
     pub age: u32
 }
 priv fn blank_panel() -> Panel {
-    Panel { token:0u64,packet:[0u8; 50],last_slot:255u8,last_ns:0u64,drag:0u64,dragging_right:false,down:true,swap_target:0u8,pending:0u8,age:0u32 }
+    Panel { held_meta:0u32,token:0u64,packet:[0u8; 50],last_slot:255u8,last_ns:0u64,drag:0u64,dragging_right:false,down:true,swap_target:0u8,pending:0u8,age:0u32 }
 }
 priv fn valid_panel(p: [u8]) -> bool {
     if p.len() != 50u64 || wire.get_u32_le(p,0u64) == 0u32 || wire.get_u32_le(p,12u64) == 0u32 || wire.get_u32_le(p,28u64) == 0u32 { return false }
@@ -27,12 +28,20 @@ priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Ne
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
     refresh_identity(mut lease.value,marrow.WorldRead.world_identity())
-    let buf: [u8; 59] = [0u8; 59]
+    let buf: [u8; 4155] = [0u8; 4155]
     if !active { lease.value.panel = blank_panel() }
     if active && lease.value.panel.token == 0u64 { lease.value.panel.token = std.num.max(1u64,marrow.Core.wall_time_ns()) }
     for i in 0u32..16u32 {
-        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v4"),mut buf) else { break }
-        if active && n <= 58u32 { let _ = receive_panel(mut lease.value.panel,buf[0u64..n.to_u64()]) }
+        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v5"),mut buf) else { break }
+        if !active || n > 4154u32 { continue }
+        if n <= 58u32 {
+            if receive_panel(mut lease.value.panel,buf[0u64..n.to_u64()]) { lease.value.panel.held_meta = 0u32 }
+        } else {
+            if n <= 70u32 || buf[41] != 5u8 || wire.get_u64_le(buf,50u64) != lease.value.panel.token { continue }
+            let meta = marrow.Ui.component_intern_client(buf[58u64..n.to_u64()])
+            if meta == 0u32 || meta == 4294967295u32 { continue }
+            if receive_panel(mut lease.value.panel,buf[0u64..58u64]) { lease.value.panel.held_meta = meta }
+        }
     }
     if !active { return }
     lease.value.panel.age += 1u32
@@ -43,7 +52,7 @@ priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Ne
     let n: u64 = if extended_action(req[0]) { 13u64 } else { 5u64 }
     wire.put_u64_le(mut req,5u64,if lease.value.panel.pending >= 153u8 { lease.value.panel.swap_target.to_u64() } else { lease.value.panel.drag })
     wire.put_u64_le(mut req,n,lease.value.panel.token)
-    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v4"),req[0u64..n+8u64]) {
+    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v5"),req[0u64..n+8u64]) {
         lease.value.panel.pending = 0u8
         if n == 13u64 { lease.value.panel.drag = 0u64 }
     }
@@ -191,7 +200,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
     if p[40] != 0u8 {
         let icon = marrow.item_view_empty()
         if p[41] == 5u8 {
-            let stack = marrow.StackHandle {key:resource.key_from_bits(wire.get_u64_le(p,42u64)),amount:p[40].to_i64(),aux_val:0u64}
+            let stack = marrow.StackHandle {key:resource.key_from_bits(wire.get_u64_le(p,42u64)),amount:p[40].to_i64(),aux_val:lease.value.panel.held_meta.to_u64()}
             icon.key = marrow.stack_handle_icon_key(stack)
         } else { icon.id = rail_id(p[41]) }
         icon.count = p[40].to_u32()

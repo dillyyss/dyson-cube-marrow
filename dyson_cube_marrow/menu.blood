@@ -75,7 +75,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
     let req: [u8; 22] = [0u8; 22]
     let seen: [u32; 32] = [0u32; 32]
     for i in 0u64..32u64 {
-        let .Some((sender,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_request_v4"),mut req) else { break }
+        let .Some((sender,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_request_v5"),mut req) else { break }
         if n == 0u32 || n != (if extended_action(req[0]) { 21u32 } else { 13u32 }) || sender == 0u32 { continue }
         let token = wire.get_u64_le(req,n.to_u64()-8u64)
         if token == 0u64 { continue }
@@ -110,7 +110,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         else if req[0] >= 40u8 { let _ = cursor_click(sender,m,at,menu.session_gen,req[0],cursor) }
         else if req[0] >= 3u8 && cursor[24] == 0u8 { let _ = quick_move(sender,at,m,req[0]) }
         let c: Rules = server_rules()
-        let p: [u8; 58] = [0u8; 58]
+        let p: [u8; 4154] = [0u8; 4154]
         let .Some(held) = held_read(hi,lo) else { continue }
         p[40] = held[24]
         p[41] = held[25]
@@ -128,12 +128,12 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             wire.put_u32_le(mut p,8u64,wire.get_u32_le(b,20u64))
             wire.put_u32_le(mut p,12u64,c.ejector_buffer)
         }
-        if wire.get_u32_le(req,1u64) == menu.session_gen && !sphere_refresh_due() {
+        if held[27] == 0u8 && wire.get_u32_le(req,1u64) == menu.session_gen && !sphere_refresh_due() {
             p[16] = held[24]
             p[17] = held[25]
             if held[25] == 5u8 { wire.put_u64_le(mut p,18u64,held_hash(held)) }
             wire.put_u64_le(mut p,26u64,token)
-            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v4"),p[0u64..34u64])
+            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v5"),p[0u64..34u64])
             continue
         }
         if held[25] == 5u8 { wire.put_u64_le(mut p,42u64,held_hash(held)) }
@@ -144,7 +144,13 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         wire.put_u32_le(mut p,28u64,c.max_sails)
         wire.put_u32_le(mut p,32u64,s.sails*c.per_sail)
         wire.put_u32_le(mut p,36u64,s.consumed)
-        let _: bool = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v4"),p)
+        let len = 58u64
+        if held[27] == 1u8 {
+            let size = read_patch(held,mut p[58u64..4154u64])
+            if size == 0u64 { continue }
+            len += size
+        }
+        let _: bool = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v5"),p[0u64..len])
     }
 }
 priv fn unsubscribe(hi: u64,lo: u64) -> bool needs { marrow.Save } {
@@ -194,7 +200,7 @@ test "structure activation resolves the owned controller and server checks reach
     }
     let session = marrow.PlayerOpenMenu { owner_mod_hash:prim.id_hash_full("dyson-cube-marrow"),screen_id:MACHINE_SCREEN,is_vanilla_container:false,has_pos:true,dim:0i32,x:4i32,y:60i32,z:4i32,session_gen:27u32 }
     assert marrow.sim_set_player_open_menu(sim,1u32,.Some(session))
-    let channel = prim.id_hash_full("dysoncubeproject:menu_request_v4")
+    let channel = prim.id_hash_full("dysoncubeproject:menu_request_v5")
     marrow.sim_push_packet(sim,channel,1u32,[1u8,26u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
         let _ = on_server_tick()
@@ -224,7 +230,7 @@ test "structure activation resolves the owned controller and server checks reach
         panel.token = 1u64
         let replies = 0u32
         for i in 0u64..st.sent.len() {
-            if st.sent[i].channel != prim.id_hash_full("dysoncubeproject:menu_v4") { continue }
+            if st.sent[i].channel != prim.id_hash_full("dysoncubeproject:menu_v5") { continue }
             let bytes = st.sent[i].payload.view_of()
             if replies == 0u32 { assert bytes.len() == 58u64 } else { assert bytes.len() == 34u64 }
             assert receive_panel(mut panel,bytes)
