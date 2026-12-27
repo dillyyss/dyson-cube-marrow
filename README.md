@@ -4,7 +4,7 @@ Unofficial local development port in Blood for Minecraft 26.4.1, Marrow 0.3.16 a
 
 ## Local implementation audit
 
-Estimated standalone implementation is **79/100**. Each of the ten areas below has ten points. Scores reflect source coverage and remaining behavior, with partial credit judged per area. Tests, live verification, integrations requiring other mods and the intentionally excluded sun overlay are outside the denominator.
+Estimated standalone implementation is **80/100**. Each of the ten areas below has ten points. Scores reflect source coverage and remaining behavior, with partial credit judged per area. Tests, live verification, integrations requiring other mods and the intentionally excluded sun overlay are outside the denominator.
 
 | Area | Points | Implemented | Remaining |
 | --- | ---: | --- | --- |
@@ -13,7 +13,7 @@ Estimated standalone implementation is **79/100**. Each of the ten areas below h
 | Sphere and configuration | 9 | Versioned UUID records, shared pre-tick generation, seven server settings | Detached sphere scheduling, extreme integer values and custom dimension clocks |
 | Ejector | 8 | Titanium work/reset order, cooldown, ramp, launch, plain cargo, bottom item/FE input and upper child FE | Stateful item components, extraction rules and exact break scatter |
 | Receiver | 7 | Overworld daylight, verified transparent column, weather, persistent FE, simulated downward output and extractable bottom port | Dimension-specific daylight, neighbor fallback and interruption-safe accounting |
-| Inventory and menu | 8 | Original 176×184 atlas, information panel, energy/progress, inventory display, vanilla item hover tooltips, Shift-click quick move, left/right split, drag, cursor recovery and subscription buttons | Mixed-stack swaps, non-Dyson stacks, number keys, double-click, locale-specific separators and precise tint/hover details |
+| Inventory and menu | 9 | Original 176×184 atlas, information panel, energy/progress, inventory display, vanilla item hover tooltips, Shift-click quick move, left/right split, plain Dyson stack swaps, drag, cursor recovery and subscription buttons | Non-Dyson stacks, number keys, double-click, locale-specific separators and precise tint/hover details |
 | Multiplayer | 7 | Session generation, sender identity, reach, loaded raycast, permissions, owner check, bounded requests and targeted snapshots | Reopen/replacement races, viewer updates and match four-tick sphere sync cadence without disclosing unrelated sphere records |
 | Machine rendering | 6 | Six original JSON parts baked through mesh, pivot transforms, rain tracking, packed light and chunk-tracked poses | Holograms, launch effects, placement preview, projectile and render-distance details |
 | Audio and advancements | 7 | Two sound registrations, tracking cues, recipe unlocks, root and six explicit-subscription milestones every 200 overworld ticks | Client timing, duplicate grant suppression and exact resource reload behavior |
@@ -41,7 +41,7 @@ The server reads config/dyson-cube-marrow/Config.json at world load. The optiona
 
 ## Validation
 
-Run `marrow test ./dyson_cube_marrow --all-errors`, `marrow check ./dyson_cube_marrow --strict-wiring` and `./Test-Models.ps1` with the pinned tools. The latter copies source into build/model-tests and adds one generated geometry test per original machine part. The combined 43 tests include 37 core tests and six geometry checks. They cover session rejection, subscribe/unsubscribe, protected child interaction, shared power, interrupted work, cargo retry, quick move, config reload, milestones, angle pivots and expected mesh vertex/index counts. The local output is build/dyson-machines.clot.
+Run `marrow test ./dyson_cube_marrow --all-errors`, `marrow check ./dyson_cube_marrow --strict-wiring` and `./Test-Models.ps1` with the pinned tools. The latter copies source into build/model-tests and adds one generated geometry test per original machine part. The combined 44 tests include 38 core tests and six geometry checks. They cover session rejection, subscribe/unsubscribe, protected child interaction, shared power, interrupted work, cargo retry, quick move, config reload, milestones, angle pivots and expected mesh vertex/index counts. The local output is build/dyson-machines.clot.
 
 No live Minecraft, multiplayer, restart or screenshot comparison has been performed. Before gameplay, check both controllers across chunk boundaries and restarts, all faces for ports, removal with full cargo, two viewers with different permissions, repeated screen opens, the appearance of all moving parts, weather changes, audio timing and advancement unlocks. This is a development checkpoint.
 
