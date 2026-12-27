@@ -2,5 +2,5 @@ Package {
     name: "dyson_cube_marrow"
     caps: []
     unloaded: ["marrow.blood"]
-    deps: [Dep { name: "marrow", caps: [] }]
+    deps: [Dep { name: "wire", caps: [] }, Dep { name: "prim", caps: [] }, Dep { name: "content", caps: [] }, Dep { name: "marrow", caps: [] }]
 }

@@ -1,0 +1,152 @@
+namespace dyson_cube_marrow
+
+// MultiblockStructure.validateSpace checks the entire volume before placement.
+// WorldRead.get_blocks marks unloaded and out-of-height cells explicitly.
+pub fn placement_clear(receiver: bool,dim: i32,x: i32,y: i32,z: i32) -> bool needs { marrow.WorldRead } {
+    clearance(receiver,dim,x,y,z,marrow.BLOCK_UNLOADED)
+}
+priv fn clearance(receiver: bool,dim: i32,x: i32,y: i32,z: i32,controller: u32) -> bool needs { marrow.WorldRead } {
+    let height: u32 = if receiver { 6u32 } else { 3u32 }
+    let cells: [u32; 54] = [marrow.BLOCK_UNLOADED; 54]
+    let n: u32 = marrow.WorldRead.get_blocks(dim,x-1i32,y,z-1i32,3u32,height,3u32,mut cells)
+    if n != 9u32*height { return false }
+    for i in 0u64..n.to_u64() {
+        if cells[i] == marrow.BLOCK_UNLOADED { return false }
+        if i == 4u64 && cells[i] == controller { continue }
+        if cells[i] != 0u32 {
+            let facts: [marrow.BlockFacts; 1] = [marrow.block_facts_empty()]
+            if marrow.WorldRead.block_facts(cells[i..i+1u64],mut facts) != 1u32 { return false }
+            if (facts[0].flags & marrow.BLOCK_AIR) == 0u32 { return false }
+        }
+    }
+    true
+}
+
+// Unique child positions. RayReceiverControllerBlock visits (0,2,0) twice.
+pub fn structure_child(receiver: bool,x: i32,y: i32,z: i32) -> bool {
+    if x < -1i32 || x > 1i32 || z < -1i32 || z > 1i32 || y < 0i32 { return false }
+    let center: bool = x == 0i32 && z == 0i32
+    if !receiver { return (y == 0i32 && !center) || (center && (y == 1i32 || y == 2i32)) }
+    (y == 0i32 && !center && (x == 0i32 || z == 0i32)) || (center && y >= 1i32 && y <= 4i32) || y == 2i32
+}
+
+// Shape coordinates from the controllers' Block.box declarations in sixteenths.
+// A component may intersect several cells. The local collision shape is the
+// union of all nonempty intersections, never a solid bounding cube.
+priv fn source_box(index: u32) -> [f64; 6] {
+    if index == 0u32 { return [-9.0f64,0.0f64,-9.0f64,25.0f64,6.0f64,25.0f64] }
+    if index == 1u32 { return [-2.0f64,6.0f64,-2.0f64,18.0f64,12.0f64,18.0f64] }
+    if index == 2u32 { return [2.0f64,12.0f64,2.0f64,14.0f64,32.0f64,14.0f64] }
+    if index == 3u32 { return [0.0f64,0.0f64,0.0f64,16.0f64,32.0f64,16.0f64] }
+    if index == 4u32 { return [0.0f64,0.0f64,-12.0f64,16.0f64,10.0f64,0.0f64] }
+    if index == 5u32 { return [0.0f64,0.0f64,16.0f64,16.0f64,10.0f64,28.0f64] }
+    if index == 6u32 { return [-16.0f64,0.0f64,0.0f64,0.0f64,4.0f64,16.0f64] }
+    if index == 7u32 { return [16.0f64,0.0f64,0.0f64,32.0f64,4.0f64,16.0f64] }
+    if index == 8u32 { return [-16.0f64,4.0f64,0.0f64,-8.0f64,10.0f64,16.0f64] }
+    if index == 9u32 { return [24.0f64,4.0f64,0.0f64,32.0f64,10.0f64,16.0f64] }
+    if index == 10u32 { return [-16.0f64,32.0f64,-16.0f64,32.0f64,36.0f64,32.0f64] }
+    if index == 11u32 { return [-16.0f64,36.0f64,-16.0f64,32.0f64,40.0f64,-13.0f64] }
+    if index == 12u32 { return [-16.0f64,36.0f64,29.0f64,32.0f64,40.0f64,32.0f64] }
+    if index == 13u32 { return [29.0f64,36.0f64,-13.0f64,32.0f64,40.0f64,29.0f64] }
+    if index == 14u32 { return [-16.0f64,36.0f64,-13.0f64,-13.0f64,40.0f64,29.0f64] }
+    if index == 15u32 { return [0.0f64,36.0f64,0.0f64,16.0f64,44.0f64,16.0f64] }
+    if index == 16u32 { return [4.0f64,44.0f64,4.0f64,12.0f64,60.0f64,12.0f64] }
+    if index == 17u32 { return [-2.0f64,59.0f64,-2.0f64,18.0f64,64.0f64,18.0f64] }
+    if index == 18u32 { return [5.0f64,64.0f64,12.0f64,11.0f64,82.0f64,16.0f64] }
+    if index == 19u32 { return [5.0f64,64.0f64,0.0f64,11.0f64,82.0f64,4.0f64] }
+    [0.0f64; 6]
+}
+pub fn local_box(receiver: bool,index: u32,x: i32,y: i32,z: i32) -> Option<[f64; 6]> {
+    let controller: bool = x == 0i32 && y == 0i32 && z == 0i32
+    if !controller && !structure_child(receiver,x,y,z) { return .None }
+    if index >= (if receiver { 17u32 } else { 3u32 }) { return .None }
+    let b: [f64; 6] = source_box(if receiver { index+3u32 } else { index })
+    let origin: [f64; 3] = [x.to_f64()*16.0f64,y.to_f64()*16.0f64,z.to_f64()*16.0f64]
+    for i in 0u64..3u64 {
+        let limit: f64 = if receiver && controller && i == 1u64 { 15.9f64 } else { 16.0f64 }
+        b[i] = std.num.max(0.0f64,b[i]-origin[i])
+        b[i+3u64] = std.num.min(limit,b[i+3u64]-origin[i])
+        if b[i] >= b[i+3u64] { return .None }
+    }
+    .Some(b)
+}
+
+test "structures place only their distinct child blocks" {
+    let rail: u32 = 0u32
+    let ray: u32 = 0u32
+    for i in 0i32..54i32 {
+        let x: i32 = (i%3i32)-1i32
+        let y: i32 = i/9i32
+        let z: i32 = ((i/3i32)%3i32)-1i32
+        if structure_child(false,x,y,z) { rail += 1u32 }
+        if structure_child(true,x,y,z) { ray += 1u32 }
+    }
+    assert rail == 10u32 && ray == 16u32
+    assert !structure_child(true,0i32,0i32,0i32)
+    assert !structure_child(true,0i32,5i32,0i32)
+    assert structure_child(true,1i32,2i32,-1i32)
+}
+test "controller caps and translated corner collision shapes" {
+    let .Some(base) = local_box(true,0u32,0i32,0i32,0i32) else { assert false; return }
+    assert base[4] == 15.9f64
+    let .Some(corner) = local_box(false,0u32,-1i32,0i32,1i32) else { assert false; return }
+    assert corner[0] == 7.0f64 && corner[3] == 16.0f64 && corner[4] == 6.0f64 && corner[5] == 9.0f64
+    assert local_box(false,2u32,0i32,2i32,0i32).is_none()
+    assert local_box(true,17u32,0i32,0i32,0i32).is_none()
+}
+test "full clearance includes unoccupied corners and rejects unloaded boundaries" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    marrow.sim_set_chunk_loaded(sim,0i32,1i32,0i32,false)
+    provide { marrow.SimHost(sim) } {
+        assert placement_clear(true,0i32,4i32,60i32,4i32)
+        assert !placement_clear(false,0i32,15i32,60i32,4i32)
+        marrow.WorldWrite.set_block(0i32,5i32,65i32,5i32,1u32)
+        assert !placement_clear(true,0i32,4i32,60i32,4i32)
+        assert placement_clear(false,0i32,4i32,60i32,4i32)
+    }
+}
+
+
+// Marrow stages the placed block before dispatch. Only exempt the expected
+// controller in the bottom center. Never replace or clear an obstructing cell.
+pub fn on_block_place() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    let receiver: bool = ev.block_hash == prim.id_hash_full("dysoncubeproject:ray_receiver_controller")
+    if !receiver && ev.block_hash != prim.id_hash_full("dysoncubeproject:em_railejector_controller") { return false }
+    let name: str = if receiver { "dysoncubeproject:ray_receiver_controller" } else { "dysoncubeproject:em_railejector_controller" }
+    let state: u32 = marrow.WorldRead.block_state_id(name) ?? marrow.BLOCK_UNLOADED
+    if !clearance(receiver,ev.dim,ev.x,ev.y,ev.z,state) {
+        marrow.Core.cancel_event()
+        return false
+    }
+    true
+}
+
+test "server placement vetoes obstruction and ignores foreign placements" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.current_event.x = 4i32
+        st.current_event.y = 60i32
+        st.current_event.z = 4i32
+        st.current_event.block_hash = prim.id_hash_full("dysoncubeproject:ray_receiver_controller")
+    })
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldWrite.set_block(0i32,4i32,60i32,4i32,7u32)
+        assert clearance(true,0i32,4i32,60i32,4i32,7u32)
+        assert !clearance(true,0i32,4i32,60i32,4i32,8u32)
+        marrow.WorldWrite.set_block(0i32,3i32,63i32,3i32,9u32)
+        assert !on_block_place()
+        assert marrow.WorldRead.get_block(0i32,3i32,63i32,3i32) == 9u32
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        assert st.event_cancelled
+        st.event_cancelled = false
+        st.current_event.block_hash = prim.id_hash_full("minecraft:stone")
+    })
+    provide { marrow.SimHost(sim) } { assert !on_block_place() }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| { assert !st.event_cancelled })
+}

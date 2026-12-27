@@ -1,0 +1,53 @@
+namespace dyson_cube_marrow
+
+// Controller movement remains independent of the excluded solar overlay.
+// Supply the level's interpolated time of day multiplied by 360, not raw ticks.
+priv fn approach_angle(current: f32,target: f32) -> f32 {
+    if current <= target { std.num.min(current+1.0f32,target) }
+    else { std.num.max(current-1.0f32,target) }
+}
+pub fn rail_angles(degrees: f32,pitch: f32,yaw: f32) -> (f32,f32) {
+    let target: f32 = if degrees <= 10.0f32 || degrees >= 350.0f32 { 10.0f32 } else { degrees }
+    let heading: f32 = if target <= 90.0f32 { 0.0f32 } else { 180.0f32 }
+    if target >= 90.0f32 && target <= 270.0f32 { target = 90.0f32 }
+    if target >= 270.0f32 { target = 360.0f32-target }
+    (approach_angle(pitch,target),approach_angle(yaw,heading))
+}
+pub fn receiver_angle(degrees: f32,pitch: f32) -> f32 {
+    let target: f32 = if degrees >= 90.0f32 && degrees <= 270.0f32 { 270.0f32 } else { degrees }
+    if pitch <= target && pitch+1.0f32 >= 360.0f32 { return std.num.min(pitch+1.0f32-360.0f32,target) }
+    approach_angle(pitch,target)
+}
+pub fn reached_milestones(s: Sphere,c: Rules) -> u32 {
+    let thresholds: [f64; 6] = [5.0f64,15.0f64,25.0f64,50.0f64,75.0f64,100.0f64]
+    let pct: f64 = progress(s,c)*100.0f64
+    let mask: u32 = 0u32
+    for i in 0u64..6u64 {
+        if pct >= thresholds[i] { mask = mask | (1u32 << i.to_u32()) }
+    }
+    mask
+}
+test "rail noon exclusion and heading transition use original boundaries" {
+    let (a,b) = rail_angles(350.0f32,10.0f32,180.0f32)
+    assert a == 10.0f32 && b == 179.0f32
+    let (p,q) = rail_angles(270.0f32,89.5f32,0.0f32)
+    assert p == 90.0f32 && q == 1.0f32
+    let (x,y) = rail_angles(300.0f32,60.5f32,179.0f32)
+    assert x == 60.0f32 && y == 180.0f32
+}
+test "receiver tracks one degree per tick and wraps through zero" {
+    assert receiver_angle(90.0f32,269.5f32) == 270.0f32
+    assert receiver_angle(300.0f32,270.0f32) == 271.0f32
+    assert receiver_angle(359.75f32,359.5f32) == 0.5f32
+}
+test "sphere advancement thresholds include every earlier milestone" {
+    let s: Sphere = empty_sphere()
+    let c: Rules = defaults()
+    assert reached_milestones(s,c) == 0u32
+    s.sails = 7500000u32
+    assert reached_milestones(s,c) == 3u32
+    s.sails = 49999999u32
+    assert reached_milestones(s,c) == 31u32
+    s.sails += 1u32
+    assert reached_milestones(s,c) == 63u32
+}

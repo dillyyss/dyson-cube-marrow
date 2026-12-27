@@ -1,0 +1,80 @@
+namespace dyson_cube_marrow
+
+// Separate world-local records for spheres and subscriptions. The record
+// repeats the UUID so a hash collision cannot redirect a read or overwrite.
+priv fn record_key(hi: u64,lo: u64,kind: u32) -> u64 {
+    prim.id_hash_full("dysoncubeproject/v1/${kind}/${hi}/${lo}")
+}
+priv fn record_read(hi: u64,lo: u64,kind: u32) -> Option<([u8; 40],bool)> needs { marrow.Save } {
+    if hi == 0u64 && lo == 0u64 { return .None }
+    let b: [u8; 40] = [0u8; 40]
+    let n: i64 = marrow.Save.load_blob(record_key(hi,lo,kind),mut b)
+    if n == -1i64 {
+        wire.put_u32_le(mut b,0u64,0x01435044u32)
+        wire.put_u32_le(mut b,4u64,kind)
+        wire.put_u64_le(mut b,8u64,hi)
+        wire.put_u64_le(mut b,16u64,lo)
+        return .Some((b,false))
+    }
+    if n != 40i64 || wire.get_u32_le(b,0u64) != 0x01435044u32 || wire.get_u32_le(b,4u64) != kind ||
+        wire.get_u64_le(b,8u64) != hi || wire.get_u64_le(b,16u64) != lo { return .None }
+    .Some((b,true))
+}
+pub fn load_sphere(hi: u64,lo: u64) -> Option<Sphere> needs { marrow.Save } {
+    let .Some((b,_)) = record_read(hi,lo,1u32) else { return .None }
+    .Some(Sphere { beams: wire.get_u32_le(b,24u64), sails: wire.get_u32_le(b,28u64),
+        stored: wire.get_u32_le(b,32u64), consumed: wire.get_u32_le(b,36u64) })
+}
+pub fn save_sphere(hi: u64,lo: u64,s: Sphere) -> bool needs { marrow.Save } {
+    let .Some((b,_)) = record_read(hi,lo,1u32) else { return false }
+    wire.put_u32_le(mut b,24u64,s.beams)
+    wire.put_u32_le(mut b,28u64,s.sails)
+    wire.put_u32_le(mut b,32u64,s.stored)
+    wire.put_u32_le(mut b,36u64,s.consumed)
+    marrow.Save.save_blob(record_key(hi,lo,1u32),b)
+}
+pub fn subscription(hi: u64,lo: u64) -> Option<(u64,u64)> needs { marrow.Save } {
+    let .Some((b,exists)) = record_read(hi,lo,2u32) else { return .None }
+    if !exists { return .Some((hi,lo)) }
+    let owner: u64 = wire.get_u64_le(b,24u64)
+    let low: u64 = wire.get_u64_le(b,32u64)
+    if owner == 0u64 && low == 0u64 { return .None }
+    .Some((owner,low))
+}
+// Only call after validating the machine and the interacting server player.
+priv fn store_subscription(hi: u64,lo: u64,owner: u64,low: u64) -> bool needs { marrow.Save } {
+    let .Some((b,_)) = record_read(hi,lo,2u32) else { return false }
+    let .Some((_,exists)) = record_read(owner,low,1u32) else { return false }
+    if !exists { return false }
+    wire.put_u64_le(mut b,24u64,owner)
+    wire.put_u64_le(mut b,32u64,low)
+    marrow.Save.save_blob(record_key(hi,lo,2u32),b)
+}
+test "world save roundtrip keeps power and subscriptions separate" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        let .Some((a,b)) = subscription(1u64,2u64) else { assert false; return }
+        assert a == 1u64 && b == 2u64
+        assert !store_subscription(a,b,3u64,4u64)
+        let s: Sphere = Sphere { beams: 7u32, sails: 40u32, stored: 750u32, consumed: 50u32 }
+        assert save_sphere(3u64,4u64,s)
+        assert store_subscription(a,b,3u64,4u64)
+        let .Some((x,y)) = subscription(a,b) else { assert false; return }
+        let .Some(v) = load_sphere(x,y) else { assert false; return }
+        assert v.beams == 7u32 && v.sails == 40u32 && v.stored == 750u32 && v.consumed == 50u32
+        let .Some(other) = load_sphere(a,b) else { assert false; return }
+        assert other.sails == 0u32
+    }
+}
+test "reject malformed sphere records without overwriting them" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        let bytes: [u8; 2] = [1u8,2u8]
+        assert marrow.Save.save_blob(record_key(8u64,9u64,1u32),bytes)
+        assert load_sphere(8u64,9u64).is_none()
+        assert !save_sphere(8u64,9u64,empty_sphere())
+        assert load_sphere(0u64,0u64).is_none()
+    }
+}

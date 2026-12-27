@@ -1,0 +1,65 @@
+namespace dyson_cube_marrow
+
+priv fn component_item() -> content.ItemDef {
+    content.ItemDef {
+        id_hash: 0u64, name_off: 0u32, name_len: 0u32,
+        max_stack: 64u16, durability: 0u32, rarity: content.RARITY_COMMON,
+        category: content.ITEM_PLAIN, attack_dmg: 0.0f32, attack_speed: 0.0f32,
+        mining_speed: 0.0f32, harvest_tier: 0u8, enchantability: 0u16,
+        armor_slot: content.ARMOR_NONE, armor_pts: 0.0f32, toughness: 0.0f32,
+        knockback_res: 0.0f32, energy_cap: 0u64, nutrition: 0u16, saturation: 0.0f32,
+        flags: 0u32, block_id: 0u32, model_id: 0u32, tab_id: content.CREATIVE_TAB_UNASSIGNED
+    }
+}
+
+pub fn register_content(mut builder: content.ContentPackBuilder) {
+    let ns: str = "dysoncubeproject"
+    let tab: content.CreativeTabDef = content.CreativeTabDef {
+        id_hash: 0u64, name_off: 0u32, name_len: 0u32, title_off: 0u32, title_len: 0u32,
+        icon_item_id: content.CREATIVE_TAB_ICON_NONE, sort_order: 0u16, flags: 0u16
+    }
+    content.ContentPackBuilder.add_creative_tab(mut builder,ns,"main","itemGroup.dyson_cube_project",tab)
+    register_machines(mut builder)
+    let ids: [str; 4] = ["solar_sail","solar_sail_package","beam","beam_package"]
+    for i in 0u64..4u64 {
+        content.ContentPackBuilder.add_item_in_tab(mut builder,ns,ids[i],component_item(),ns,"main")
+    }
+}
+
+
+priv fn block_rank(paths: [str],path: str) -> u32 {
+    let hash: u64 = content.id_hash("dysoncubeproject",path)
+    let rank: u32 = 0u32
+    for i in 0u64..paths.len() {
+        if content.id_hash("dysoncubeproject",paths[i]) < hash { rank += 1u32 }
+    }
+    rank
+}
+
+priv fn register_machines(mut builder: content.ContentPackBuilder) {
+    let ns: str = "dysoncubeproject"
+    let paths: [str; 3] = ["em_railejector_controller","ray_receiver_controller","multiblock_structure"]
+    for i in 0u64..3u64 {
+        let def: content.BlockDef = content.BlockDef {
+            id_hash: 0u64, name_off: 0u32, name_len: 0u32,
+            hardness: 5.0f32, blast_res: 6.0f32, light_level: 0u8,
+            min_tool_tier: content.TOOL_TIER_STONE, tool_kind_mask: content.TOOL_PICKAXE,
+            render_layer: content.RENDER_SOLID, flags: content.BLK_REQUIRES_TOOL,
+            state_bits: 0u16, model_id: 0u32, loot_table_id: 0u32, map_color: 0xA7A7A7u32
+        }
+        content.ContentPackBuilder.add_block(mut builder,ns,paths[i],def)
+        if i < 2u64 {
+            let item: content.ItemDef = component_item()
+            item.category = content.ITEM_BLOCK_ITEM
+            item.block_id = block_rank(paths,paths[i])
+            content.ContentPackBuilder.add_item_in_tab(mut builder,ns,paths[i],item,ns,"main")
+        }
+    }
+}
+test "controller items point to distinct sorted table entries" {
+    let paths: [str; 3] = ["em_railejector_controller","ray_receiver_controller","multiblock_structure"]
+    let a: u32 = block_rank(paths,paths[0])
+    let b: u32 = block_rank(paths,paths[1])
+    let c: u32 = block_rank(paths,paths[2])
+    assert a != b && a != c && b != c && a+b+c == 3u32
+}
