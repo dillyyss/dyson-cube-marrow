@@ -138,6 +138,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
     let x: f32 = std.f32.floor((vw-176.0f32)/2.0f32)
     let y: f32 = std.f32.floor((vh-184.0f32)/2.0f32)
     atlas(x,y,0.0f32,0.0f32,176.0f32,184.0f32)
+    let (mx,my) = marrow.Input.mouse_pos()
     let ray: bool = p[4] == 2u8
     let title: str = if ray { "block.dysoncubeproject.ray_receiver_controller" } else { "block.dysoncubeproject.em_railejector_controller" }
     marrow.Ui.glyph_run("title",translated(title,"",""),x+8.0f32,y+6.0f32,0u8,1.0f32,0x555555FFu32,0u8)
@@ -153,6 +154,9 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
             let cargo_view: marrow.ItemView = marrow.item_view_empty()
             cargo_view.id = rail_id(p[7])
             cargo_view.count = p[6].to_u32()
+            if slot_hover(mx,my,x+8.0f32,y+43.0f32,p[40]) {
+                let _ = marrow.Ui.tooltip_show_item(prim.id_hash_full(rail_id(p[7])),0u32,p[6].to_u32(),mx.to_i32(),my.to_i32())
+            }
             marrow.Ui.item("cargo",cargo_view,marrow.rect(x+8.0f32,y+43.0f32,16.0f32,16.0f32))
         }
         let h: f32 = std.f32.floor(50.0f32*p[5].to_f32()/120.0f32)
@@ -167,9 +171,12 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
         view.key = marrow.stack_handle_icon_key(stack)
         view.count = stack.amount.to_u32()
         let sy: f32 = if i < 9u16 { 160.0f32 } else { 102.0f32+(i/9u16-1u16).to_f32()*18.0f32 }
+        if stack.aux_val < 4294967295u64 && slot_hover(mx,my,x+8.0f32+(i%9u16).to_f32()*18.0f32,y+sy,p[40]) {
+            let _ = marrow.Ui.tooltip_show_item(stack.key.bits,stack.aux_val.to_u32(),view.count,mx.to_i32(),my.to_i32())
+        }
         marrow.Ui.item("inv${i}",view,marrow.rect(x+8.0f32+(i%9u16).to_f32()*18.0f32,y+sy,16.0f32,16.0f32))
     }
-    let (mx,my) = marrow.Input.mouse_pos()
+
     let buttons = marrow.Input.mouse_buttons()
     let down: bool = (buttons & 3u32) != 0u32
     let right: bool = (buttons & 2u32) != 0u32
@@ -225,4 +232,13 @@ test "menu numeric formatting and bounds" {
     assert valid_panel(p)
     p[5] = 120u8
     assert !valid_panel(p)
+}
+priv fn slot_hover(mx: f32,my: f32,x: f32,y: f32,held: u8) -> bool {
+    held == 0u8 && mx >= x && mx < x+16.0f32 && my >= y && my < y+16.0f32
+}
+test "item hover excludes slot gaps and carried items" {
+    assert slot_hover(8.0f32,43.0f32,8.0f32,43.0f32,0u8)
+    assert !slot_hover(24.0f32,43.0f32,8.0f32,43.0f32,0u8)
+    assert !slot_hover(8.0f32,59.0f32,8.0f32,43.0f32,0u8)
+    assert !slot_hover(9.0f32,44.0f32,8.0f32,43.0f32,1u8)
 }
