@@ -31,8 +31,9 @@ priv fn rail_view(b: [u8],domain: u64) -> marrow.PortSlotView needs { marrow.Sav
 pub fn on_port_io() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let .Some(r) = marrow.WorldWrite.port_io_request() else { return false }
     if r.domain != marrow.PORT_DOMAIN_ITEM && r.domain != marrow.PORT_DOMAIN_ENERGY { return false }
-    let .Some(data) = directory_read() else { return false }
-    for i in 0u64..128u64 {
+    let .Some(data_buf) = directory_read(false) else { return false }
+    let data: [u8] = data_buf.view_of_mut()
+    for i in 0u64..directory_count(data) {
         let at: u64 = 8u64+i*40u64
         if data[at] == 0u8 || data[at+2u64] != 0u8 { continue }
         let m: Machine = machine_at(data,at)
@@ -78,7 +79,8 @@ test "server port request, saved progress, roof interruption and controller remo
     marrow.sim_register_block_state(sim,67u32,"dysoncubeproject:multiblock_structure",true,marrow.BLOCK_KNOWN,2.0f32,[])
     let m: Machine = Machine { dim: 0i32,x: 4i32,y: 60i32,z: 4i32,receiver: false,hi: 2u64,lo: 3u64 }
     provide { marrow.SimHost(sim) } {
-        let .Some(d) = directory_read() else { assert false; return }
+        let .Some(d_buf) = directory_read(false) else { assert false; return }
+        let d: [u8] = d_buf.view_of_mut()
         encode_machine(mut d,8u64,m)
         assert marrow.Save.save_blob(DIRECTORY,d)
         assert reset_rail(8u64,m)
@@ -171,7 +173,8 @@ test "receiver extraction simulates first and persists only committed FE" {
     let m = Machine {dim:0i32,x:0i32,y:60i32,z:0i32,receiver:true,hi:1u64,lo:2u64}
     marrow.sim_set_port_io_request(sim,.Some(r))
     provide { marrow.SimHost(sim) } {
-        let .Some(d) = directory_read() else { assert false; return }
+        let .Some(d_buf) = directory_read(false) else { assert false; return }
+        let d: [u8] = d_buf.view_of_mut()
         encode_machine(mut d,8u64,m)
         wire.put_u32_le(mut d,28u64,100u32)
         assert marrow.Save.save_blob(DIRECTORY,d)
@@ -183,9 +186,11 @@ test "receiver extraction simulates first and persists only committed FE" {
     r.simulate = false
     marrow.sim_set_port_io_request(sim,.Some(r))
     provide { marrow.SimHost(sim) } {
-        let .Some(d) = directory_read() else { assert false; return }
+        let .Some(d_buf) = directory_read(false) else { assert false; return }
+        let d: [u8] = d_buf.view_of_mut()
         assert receiver_io(d,8u64,r)
-        let .Some(after) = directory_read() else { assert false; return }
+        let .Some(after_buf) = directory_read(false) else { assert false; return }
+        let after: [u8] = after_buf.view_of_mut()
         assert balance(after,8u64) == .Some(35u32)
     }
 }

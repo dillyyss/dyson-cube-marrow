@@ -1,6 +1,6 @@
 # Dyson Cube Project for Marrow
 
-Unofficial alpha port in Blood for Minecraft 26.4.1, Marrow 0.3.17 and Blood 0.0.25. Based on [Innovative Online Industries, Dyson Cube Project 1.0.5](https://github.com/InnovativeOnlineIndustries/Dyson-Cube-Project/tree/13c01e04e324ad08d430a280e045f1399b499e6b) for NeoForge 1.21.1. The original MIT notice is in LICENSE.
+Unofficial alpha port in Blood for Minecraft 26.4.1, Marrow 0.3.18 and Blood 0.0.25. Based on [Innovative Online Industries, Dyson Cube Project 1.0.5](https://github.com/InnovativeOnlineIndustries/Dyson-Cube-Project/tree/13c01e04e324ad08d430a280e045f1399b499e6b) for NeoForge 1.21.1. The original MIT notice is in LICENSE.
 
 ## 0.0.1 alpha
 
@@ -19,7 +19,7 @@ Estimated standalone implementation is **90/100**. Each of the ten areas below h
 | Area | Points | Implemented | Remaining |
 | --- | ---: | --- | --- |
 | Content | 10 | Four components, two controller items, three blocks, creative tab, six recipes, tags, six languages and original machine assets | Verify data pack loading on 26.4.1 |
-| Multiblocks | 9 | Clearance, UUID binding, claims, rollback, loaded footprints, owned child forwarding and two-way teardown, clipped controller and child shapes, child pick item | Check live empty shape fallback and forward break overlay. Replace 128-controller directory limit |
+| Multiblocks | 9 | Clearance, UUID binding, claims, rollback, loaded footprints, owned child forwarding and two-way teardown, clipped controller and child shapes, child pick item | Check live empty shape fallback and forward break overlay. Directory now grows without renumbering old records |
 | Sphere and configuration | 9 | Indexed UUID and named records, detached generation, seven server settings | Legacy enumeration, extreme integer values and custom dimension clocks |
 | Ejector | 9.5 | Titanium work/reset order, cooldown, ramp, launch, plain cargo, bottom item insertion and extraction, bottom FE input and upper child FE | Component overrides in machine cargo and exact level random stream |
 | Receiver | 8 | Overworld daylight, verified transparent column, weather, independent FE records, reserved downward output and partial refunds and extractable bottom port | Dimension-specific daylight, neighbor fallback and interruption-safe accounting |
@@ -33,7 +33,7 @@ Estimated standalone implementation is **90/100**. Each of the ten areas below h
 
 - The original projectile references missing textures/block/cannon.png. The [official 1.0.5 JAR](https://www.curseforge.com/minecraft/mc-mods/dyson-cube-project/files/8082907) also references block/cannon without supplying that PNG. Its model remains in pending-models outside the pack. No replacement was invented. The sun overlay and associated shader are deliberately excluded. Physical tracking and daylight remain enabled.
 - The stable SDK exposes separate save, player slot and world write calls. No atomic commit across these operations has been established. Rejected writes have recovery paths, but process interruption or secondary failures can lose or duplicate items or energy. Unrecognized metadata is refused. Cargo recovery follows the 1.21.1 container split, shared position and triangular velocity rules. A local Java-style random stream replaces the unavailable level RNG. Only accepted fragments are deducted on a successful retry. Sky checks use the top of the verified structure column because SimHost counts all non-air blocks as opaque.
-- The GUI uses the server menu position and session, rechecks both the controller and the actual hit cell and resolves the sphere on the server. Menu protocol v5 sends a one-byte action, four-byte generation, optional eight-byte action data and an eight-byte per-open echo token. The token rejects delayed replies and conveys no authority. Actions 116–152 collect matching plain items from an emptied slot, partial stacks first. Drag masks are restricted to 37 slots. Actions 153–162 carry the hovered slot for hotbar and offhand swaps. The 35-byte pose_v2 snapshot adds the saved launch tick and charge progress. Poses refresh every five ticks, every tick during the charge effect, on progress seven for the sound cue and immediately on launch or interruption. They expire after twenty ticks. The GUI polls while open. Full 58-byte replies include sphere data on initial sync and every fourth overworld tick. Compact 34-byte replies retain live energy, progress, inventory and cursor updates. Use matching builds on both endpoints. Exact in-game ray targeting, cursor handling and live callback order remain unverified.
+- The GUI uses the server menu position and session, rechecks both the controller and the actual hit cell and resolves the sphere on the server. Menu protocol v5 sends a one-byte action, four-byte generation, optional eight-byte action data and an eight-byte per-open echo token. The token rejects delayed replies and conveys no authority. Actions 116–152 collect matching plain items from an emptied slot, partial stacks first. Drag masks are restricted to 37 slots. Actions 153–162 carry the hovered slot for hotbar and offhand swaps. The 35-byte pose_v3 snapshot adds the saved launch tick and charge progress. Poses refresh every five ticks, every tick during the charge effect, on progress seven for the sound cue and immediately on launch or interruption. They expire after twenty ticks. The GUI polls while open. Full 58-byte replies include sphere data on initial sync and every fourth overworld tick. Compact 34-byte replies retain live energy, progress, inventory and cursor updates. Use matching builds on both endpoints. Exact in-game ray targeting, cursor handling and live callback order remain unverified.
 - Source-limited and SDK-sensitive work is listed separately from unfinished implementation. No blanket SDK block is assumed.
 
 ## Save migration and compatibility
@@ -45,6 +45,10 @@ Estimated standalone implementation is **90/100**. Each of the ten areas below h
 - Vanilla Nether and End poses use the source fixed times of 18,000 and 6,000. Their fixed clocks do not enable daylight production. Unknown custom clocks remain unresolved. Client world or dimension epoch changes clear pending menu actions, poses and effect timing. Mesh handles follow the separate appearance epoch.
 
 ## Local development after 0.0.1
+
+Use matching development builds on both endpoints. The local script uses build/tools318/unpacked for the SDK and runtime and reuses Blood 0.0.25 in build/tools317/blood/bin. It writes build/dyson-dev318.clot. The public 0.0.1 release is unchanged.
+
+Back up your world before trying the development build. The first 128 directory records retain their offsets. When all slots are occupied, placement appends another 128 records within the SDK save payload limit. An extended directory cannot be opened by the alpha. The client uses visible controller coordinates to distinguish tracking updates with the same slot hint.
 
 Marrow 0.3.18 and Blood 0.0.25. The original 1.21.1 client bytecode was checked for the camera cutoff and solar clock. Tests cover the 64-block boundary, a full day of solar phases, clear and damp daylight transitions, duplicate and revoked milestones, and same-state controller replacement. No live game verification yet.
 

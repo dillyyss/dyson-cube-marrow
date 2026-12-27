@@ -14,8 +14,8 @@ priv fn cue_due(v: Motion,w: marrow.WorldInfo) -> bool {
     v.kind == 1u8 && v.charge == 7u8 && v.age == 0u32
 }
 priv fn client_cues(scene: Scene,w: marrow.WorldInfo) needs { marrow.Ui } {
-    for i in 0u64..128u64 {
-        let v = scene.slots[i].clone()
+    for i in 0u64..scene.slots.len() {
+        let v = scene.slots.view_of()[i].clone()
         if !cue_due(v,w) { continue }
         let ray = v.kind == 2u8
         let sound: str = if ray { "dysoncubeproject:ray" } else { "dysoncubeproject:railgun" }

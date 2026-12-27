@@ -120,7 +120,8 @@ test "shared generation, limited energy sink and persisted remainder" {
         let a: Machine = Machine { dim: 0i32,x: 4i32,y: 60i32,z: 4i32,receiver: true,hi: 2u64,lo: 3u64 }
         let b: Machine = a.clone()
         b.x = 9i32
-        let .Some(d) = directory_read() else { assert false; return }
+        let .Some(d_buf) = directory_read(false) else { assert false; return }
+        let d: [u8] = d_buf.view_of_mut()
         encode_machine(mut d,8u64,a)
         encode_machine(mut d,48u64,b)
         assert marrow.Save.save_blob(DIRECTORY,d)
@@ -130,7 +131,8 @@ test "shared generation, limited energy sink and persisted remainder" {
         assert marrow.WorldWrite.port_register(0i32,4i32,59i32,4i32,1u8,marrow.PORT_DOMAIN_ENERGY,marrow.PORT_ACCESS_BOTH,37i64)
         let _: bool = receiver_tick(d,8u64,a,defaults())
         assert balance(d,8u64) == .Some(63u32)
-        let .Some(saved) = directory_read() else { assert false; return }
+        let .Some(saved_buf) = directory_read(false) else { assert false; return }
+        let saved: [u8] = saved_buf.view_of_mut()
         assert balance(saved,8u64) == .Some(63u32)
         assert !receiver_tick(d,48u64,b,defaults())
         assert balance(d,48u64) == .Some(0u32)
@@ -151,7 +153,8 @@ test "partial neighbor acceptance and nested extraction conserve FE across stale
     r.simulate = false
     marrow.sim_set_port_io_request(sim,.Some(r))
     provide { marrow.SimHost(sim) } {
-        let .Some(d) = directory_read() else { assert false; return }
+        let .Some(d_buf) = directory_read(false) else { assert false; return }
+        let d: [u8] = d_buf.view_of_mut()
         encode_machine(mut d,8u64,m)
         wire.put_u32_le(mut d,28u64,100u32)
         assert balance(d,8u64) == .Some(100u32)
@@ -161,7 +164,8 @@ test "partial neighbor acceptance and nested extraction conserve FE across stale
         assert balance(d,8u64) == .Some(25u32)
         assert refund_balance(d,8u64,60u32,32u32)
         assert marrow.Save.save_blob(DIRECTORY,d)
-        let .Some(saved) = directory_read() else { assert false; return }
+        let .Some(saved_buf) = directory_read(false) else { assert false; return }
+        let saved: [u8] = saved_buf.view_of_mut()
         let .Some(left) = balance(saved,8u64) else { assert false; return }
         assert left+15u32+32u32 == 100u32
         assert !refund_balance(saved,8u64,30u32,31u32)
@@ -172,7 +176,8 @@ test "receiver identity, replacement, malformed balance and missing modern recor
     let sim = marrow.sim_new()
     defer { marrow.sim_close(move sim) }
     provide { marrow.SimHost(sim) } {
-        let .Some(d) = directory_read() else { assert false; return }
+        let .Some(d_buf) = directory_read(false) else { assert false; return }
+        let d: [u8] = d_buf.view_of_mut()
         let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:7u64,lo:8u64}
         encode_machine(mut d,8u64,m)
         d[9] = 1u8
@@ -192,13 +197,15 @@ test "legacy receiver migration is idempotent and cannot restore already withdra
     let sim = marrow.sim_new()
     defer { marrow.sim_close(move sim) }
     provide { marrow.SimHost(sim) } {
-        let .Some(d) = directory_read() else { assert false; return }
+        let .Some(d_buf) = directory_read(false) else { assert false; return }
+        let d: [u8] = d_buf.view_of_mut()
         let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:1u64,lo:2u64}
         encode_machine(mut d,8u64,m)
         wire.put_u32_le(mut d,28u64,97u32)
         assert marrow.Save.save_blob(DIRECTORY,d)
         assert on_world_load()
-        let .Some(after) = directory_read() else { assert false; return }
+        let .Some(after_buf) = directory_read(false) else { assert false; return }
+        let after: [u8] = after_buf.view_of_mut()
         assert after[9] == 1u8 && wire.get_u32_le(after,28u64) == 0u32
         assert balance(after,8u64) == .Some(97u32)
         assert save_balance(8u64,m,19u32)

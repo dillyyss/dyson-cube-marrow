@@ -31,10 +31,11 @@ priv fn parse_rules(raw: [u8]) -> Option<Rules> {
 }
 pub fn on_world_load() -> bool needs { marrow.Core, marrow.Save, marrow.Files } {
     marrow.state_drop_server<Scene>()
-    if directory_read() is .Some(original) {
-        let data = original.clone()
+    if directory_read(false) is .Some(original) {
+        let copy = original.clone()
+        let data = copy.view_of_mut()
         let migrated = false
-        for i in 0u64..128u64 {
+        for i in 0u64..directory_count(data) {
             let at = 8u64+i*40u64
             if data[at] == 0u8 { continue }
             let m = machine_at(data,at)

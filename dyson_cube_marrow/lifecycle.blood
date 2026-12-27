@@ -12,21 +12,40 @@ priv struct Machine {
     pub hi: u64
     pub lo: u64
 }
-priv fn directory_read() -> Option<[u8; 5128]> needs { marrow.Save } {
-    let data: [u8; 5128] = [0u8; 5128]
-    let size: i64 = marrow.Save.load_blob(DIRECTORY,mut data)
+// The alpha directory is the first 128 records. Append records only
+// when all existing offsets are occupied. Never renumber a saved rail or
+// receiver. Keep a full read within Marrow's single-response byte budget.
+priv fn directory_read(grow: bool) -> Option<Vec<u8>> needs { marrow.Save } {
+    let buf = Vec.filled<u8>(5128u64,0u8)
+    let size = marrow.Save.load_blob(DIRECTORY,mut buf.view_of_mut())
     if size == -1i64 {
-        wire.put_u64_le(mut data,0u64,DIRECTORY)
-        return .Some(data)
+        wire.put_u64_le(mut buf.view_of_mut(),0u64,DIRECTORY)
+        return .Some(move buf)
     }
-    if size != 5128i64 || wire.get_u64_le(data,0u64) != DIRECTORY { return .None }
-    for i in 0u64..128u64 {
-        let at: u64 = 8u64+i*40u64
-        if data[at] > 2u8 || data[at+2u64] > 2u8 { return .None }
-        if data[at] != 0u8 && wire.get_u64_le(data,at+24u64) == 0u64 && wire.get_u64_le(data,at+32u64) == 0u64 { return .None }
+    if size < 5128i64 || size.to_u64() > marrow.BMOD_MAX_RESP_BYTES-12u64 || (size-8i64)%5120i64 != 0i64 { return .None }
+    if size > 5128i64 {
+        buf = Vec.filled<u8>(size.to_u64(),0u8)
+        if marrow.Save.load_blob(DIRECTORY,mut buf.view_of_mut()) != size { return .None }
     }
-    .Some(data)
+    let full = true
+    {
+        let data = buf.view_of()
+        if wire.get_u64_le(data,0u64) != DIRECTORY+(data.len()-5128u64) { return .None }
+        for i in 0u64..directory_count(data) {
+            let at = 8u64+i*40u64
+            if data[at] > 2u8 || data[at+2u64] > 2u8 { return .None }
+            if data[at] == 0u8 { full = false; continue }
+            if wire.get_u64_le(data,at+24u64) == 0u64 && wire.get_u64_le(data,at+32u64) == 0u64 { return .None }
+        }
+    }
+    if grow && full {
+        if size.to_u64()+5120u64 > marrow.BMOD_MAX_RESP_BYTES-12u64 { return .None }
+        for k in 0u64..5120u64 { buf.push(0u8) }
+        wire.put_u64_le(mut buf.view_of_mut(),0u64,DIRECTORY+(size.to_u64()-8u64))
+    }
+    .Some(move buf)
 }
+priv fn directory_count(data: [u8]) -> u64 { data.len()/40u64 }
 priv fn machine_at(data: [u8],at: u64) -> Machine {
     Machine { dim: wire.get_i32_le(data,at+4u64), x: wire.get_i32_le(data,at+8u64),
         y: wire.get_i32_le(data,at+12u64), z: wire.get_i32_le(data,at+16u64),
@@ -67,9 +86,10 @@ priv fn remove_children(m: Machine,child: u32,limit: i32) -> bool needs { marrow
 }
 priv fn install_machine(m: Machine,actor: u32,child: u32) -> bool needs { marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     if actor == 0u32 || child == 0u32 || child == marrow.BLOCK_UNLOADED || !footprint_loaded(m) { return false }
-    let .Some(data) = directory_read() else { return false }
+    let .Some(data_buf) = directory_read(true) else { return false }
+    let data: [u8] = data_buf.view_of_mut()
     let slot: u64 = 0u64
-    for i in 0u64..128u64 {
+    for i in 0u64..directory_count(data) {
         let at: u64 = 8u64+i*40u64
         if data[at] == 0u8 {
             if slot == 0u64 { slot = at }
@@ -119,8 +139,9 @@ pub fn on_block_break_committed(ev: marrow.BlockBreakCommittedEvent) -> bool nee
     let child = ev.block_hash == prim.id_hash_full("dysoncubeproject:multiblock_structure")
     let receiver = ev.block_hash == prim.id_hash_full("dysoncubeproject:ray_receiver_controller")
     if !child && !receiver && ev.block_hash != prim.id_hash_full("dysoncubeproject:em_railejector_controller") { return false }
-    let .Some(data) = directory_read() else { return false }
-    for i in 0u64..128u64 {
+    let .Some(data_buf) = directory_read(false) else { return false }
+    let data: [u8] = data_buf.view_of_mut()
+    for i in 0u64..directory_count(data) {
         let at = 8u64+i*40u64
         if data[at] == 0u8 { continue }
         let m = machine_at(data,at)
@@ -142,17 +163,19 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
     // Run even when no machine remains, so detached cursors can be recovered.
     return_closed()
     menu_server()
-    let .Some(data) = directory_read() else { return 0u64 }
+    let .Some(data_buf) = directory_read(false) else { return 0u64 }
+    let data: [u8] = data_buf.view_of_mut()
     let .Some(child) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return 0u64 }
     if child == 0u32 || child == marrow.BLOCK_UNLOADED { return 0u64 }
     let c: Rules = server_rules()
     suggest_spheres()
     advancement_tick(c)
     generate_index(c)
-    let cleared: [bool; 128] = [false; 128]
+    let flags = Vec.filled<u8>(directory_count(data),0u8)
+    let cleared = flags.view_of_mut()
     let changed: bool = false
     let live: u64 = 0u64
-    for i in 0u64..128u64 {
+    for i in 0u64..directory_count(data) {
         let at: u64 = 8u64+i*40u64
         if data[at] == 0u8 { continue }
         let m: Machine = machine_at(data,at)
@@ -170,7 +193,7 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
         }
         if state != expected || !intact || removed != 0u8 {
             if marrow.state_claim_server<Scene>(|| new_scene()) is .Some(lease) {
-                lease.value.slots[i] = idle_motion()
+                if i < lease.value.slots.len() { let cells = lease.value.slots.view_of_mut(); cells[i] = idle_motion() }
                 marrow.state_release<Scene>(move lease)
             }
             close_ports(m)
@@ -178,7 +201,7 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
             if !m.receiver {
                 if !recover_cargo(at,m) { continue }
             }
-            if remove_children(m,child,54i32) { cleared[i] = true; changed = true }
+            if remove_children(m,child,54i32) { cleared[i] = 1u8; changed = true }
             continue
         }
 
@@ -197,10 +220,13 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
     if changed {
         // Block writes may have triggered more committed events. Preserve
         // those markers, including removals awaiting cargo recovery.
-        if directory_read() is .Some(snapshot) { let latest = snapshot.clone()
-            for j in 0u64..128u64 {
+        if directory_read(false) is .Some(snapshot) {
+            let copy = snapshot.clone()
+            let latest = copy.view_of_mut()
+            if latest.len() < data.len() { return live }
+            for j in 0u64..directory_count(data) {
                 let pos = 8u64+j*40u64
-                if cleared[j] { latest[pos] = 0u8; latest[pos+2u64] = 0u8 }
+                if cleared[j] != 0u8 { latest[pos] = 0u8; latest[pos+2u64] = 0u8 }
             }
             let _: bool = marrow.Save.save_blob(DIRECTORY,latest)
         }
@@ -298,7 +324,8 @@ test "committed removal survives replacement and never deletes the new controlle
     marrow.sim_register_block_state(sim,66u32,"dysoncubeproject:ray_receiver_controller",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
     marrow.sim_register_block_state(sim,67u32,"dysoncubeproject:multiblock_structure",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
     provide { marrow.SimHost(sim) } {
-        let .Some(d) = directory_read() else { assert false; return }
+        let .Some(d_buf) = directory_read(false) else { assert false; return }
+        let d: [u8] = d_buf.view_of_mut()
         let m = Machine { dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:7u64,lo:8u64 }
         encode_machine(mut d,8u64,m)
         assert marrow.Save.save_blob(DIRECTORY,d)
@@ -309,7 +336,8 @@ test "committed removal survives replacement and never deletes the new controlle
         assert !on_block_break_committed(ev)
         ev.dim = 0i32
         assert on_block_break_committed(ev)
-        let .Some(a) = directory_read() else { assert false; return }
+        let .Some(a_buf) = directory_read(false) else { assert false; return }
+        let a: [u8] = a_buf.view_of_mut()
         assert a[10] == 1u8
         ev.z = 4i32
         ev.block_hash = prim.id_hash_full("dysoncubeproject:ray_receiver_controller")
@@ -318,7 +346,8 @@ test "committed removal survives replacement and never deletes the new controlle
         ev.block_hash = prim.id_hash_full("dysoncubeproject:multiblock_structure")
         ev.z = 3i32
         assert on_block_break_committed(ev)
-        let .Some(b) = directory_read() else { assert false; return }
+        let .Some(b_buf) = directory_read(false) else { assert false; return }
+        let b: [u8] = b_buf.view_of_mut()
         assert b[10] == 2u8
         marrow.WorldWrite.set_block(0i32,4i32,60i32,4i32,66u32)
         for i in 0i32..45i32 {
@@ -329,10 +358,46 @@ test "committed removal survives replacement and never deletes the new controlle
         assert on_server_tick() == 0u64
         assert marrow.WorldRead.get_block(0i32,4i32,60i32,4i32) == 66u32
         assert marrow.WorldRead.get_block(0i32,4i32,64i32,4i32) == 0u32
-        let .Some(cleaned) = directory_read() else { assert false; return }
+        let .Some(cleaned_buf) = directory_read(false) else { assert false; return }
+        let cleaned: [u8] = cleaned_buf.view_of_mut()
         assert cleaned[8] == 0u8
         assert on_server_tick() == 0u64
         encode_machine(mut b,8u64,m)
         assert b[10] == 0u8
+    }
+}
+
+test "129th controller preserves alpha slots and balances and reloads independently" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d {x:4.0f64,y:60.0f64,z:4.0f64})
+    marrow.sim_register_block_state(sim,66u32,"dysoncubeproject:ray_receiver_controller",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    marrow.sim_register_block_state(sim,67u32,"dysoncubeproject:multiblock_structure",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    provide { marrow.SimHost(sim) } {
+        let d: [u8; 5128] = [0u8; 5128]
+        wire.put_u64_le(mut d,0u64,DIRECTORY)
+        let m = Machine { dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:7u64,lo:8u64 }
+        for i in 0u64..128u64 {
+            m.x = 1000i32+i.to_i32()*4i32
+            encode_machine(mut d,8u64+40u64*i,m)
+        }
+        assert save_balance(5088u64,m,991u32)
+        assert marrow.Save.save_blob(DIRECTORY,d)
+        m.x = 4i32
+        marrow.WorldWrite.set_block(0i32,4i32,60i32,4i32,66u32)
+        assert install_machine(m,1u32,67u32)
+        assert save_balance(5128u64,m,37u32)
+        assert on_server_tick() == 1u64
+        let .Some(buf) = directory_read(false) else { assert false; return }
+        let data = buf.view_of()
+        assert directory_count(data) == 256u64
+        for i in 8u64..5128u64 { assert d[i] == data[i] }
+        assert balance(data,5088u64) == .Some(991u32)
+        assert balance(data,5128u64) == .Some(37u32)
+        let .Some((at,_)) = target_machine(data,0i32,4i32,60i32,4i32) else { assert false; return }
+        assert at == 5128u64
+        assert marrow.Save.save_blob(DIRECTORY,data[0u64..5128u64])
+        assert directory_read(false) is .None
     }
 }

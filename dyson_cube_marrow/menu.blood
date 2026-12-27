@@ -2,7 +2,7 @@ namespace dyson_cube_marrow
 
 priv const MACHINE_SCREEN: u16 = 0x4443u16
 priv fn target_machine(d: [u8],dim: i32,x: i32,y: i32,z: i32) -> Option<(u64,Machine)> needs { marrow.WorldRead } {
-    for i in 0u64..128u64 {
+    for i in 0u64..directory_count(d) {
         let at: u64 = 8u64+i*40u64
         if d[at] == 0u8 || d[at+2u64] != 0u8 { continue }
         let m: Machine = machine_at(d,at)
@@ -46,7 +46,7 @@ priv fn owns_cell(m: Machine,x: i32,y: i32,z: i32) -> bool {
     (x == m.x && y == m.y && z == m.z) || structure_child(m.receiver,x-m.x,y-m.y,z-m.z)
 }
 priv fn owner_position(d: [u8],ev: marrow.EventContext) -> Option<(i32,i32,i32)> {
-    for i in 0u64..128u64 {
+    for i in 0u64..directory_count(d) {
         let at: u64 = 8u64+i*40u64
         if d[at] == 0u8 || d[at+2u64] != 0u8 { continue }
         let m: Machine = machine_at(d,at)
@@ -59,7 +59,8 @@ pub fn on_block_interact() -> bool needs { marrow.Core, marrow.WorldRead, marrow
     let ray: bool = ev.block_hash == prim.id_hash_full("dysoncubeproject:ray_receiver_controller")
     let child: bool = ev.block_hash == prim.id_hash_full("dysoncubeproject:multiblock_structure")
     if !ray && !child && ev.block_hash != prim.id_hash_full("dysoncubeproject:em_railejector_controller") { return false }
-    let .Some(d) = directory_read() else { return false }
+    let .Some(d_buf) = directory_read(false) else { return false }
+    let d: [u8] = d_buf.view_of_mut()
     let pos: Option<(i32,i32,i32)> = if child { owner_position(d,ev) } else { .Some((ev.x,ev.y,ev.z)) }
     let .Some((x,y,z)) = pos else { return false }
     let .Some((_,m)) = target_machine(d,ev.dim,x,y,z) else { return false }
@@ -85,7 +86,8 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         seen[i] = sender
         let .Some(menu) = marrow.WorldRead.player_open_menu(sender) else { continue }
         if !menu_request_valid(menu,req[0],wire.get_u32_le(req,1u64)) { continue }
-        let .Some(d) = directory_read() else { continue }
+        let .Some(d_buf) = directory_read(false) else { continue }
+        let d: [u8] = d_buf.view_of_mut()
         let .Some((at,m)) = target_machine(d,menu.dim,menu.x,menu.y,menu.z) else {
             let _: bool = marrow.WorldWrite.close_screen(sender)
             continue

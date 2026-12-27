@@ -8,7 +8,7 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | DCPAttachments | lib, rail | Plain component values mapped by item identity. Arbitrary attachment overrides remain unsupported. |
 | DCPContent | items | Component items, controllers, structure, sounds and tab. Verify live registry data. |
 | DysonCubeProject | lifecycle, commands, awards, power, ports | Tick ordering, grants and commands. Detached generation and suggestions use catalog.blood. Operator feedback broadcast remains open. |
-| DefaultMultiblockControllerBlock | structure, lifecycle, menu | Placement, binding, removal, and validated interaction. Fixed directory size. |
+| DefaultMultiblockControllerBlock | structure, lifecycle, menu | Placement, binding, removal, and validated interaction. Growing directory with stable save offsets, replacement invalidation and independent client poses for matching slot hints. |
 | EMRailEjectorControllerBlock | structure, collision | Controller shape and installation. Compare live shape selection. |
 | MultiblockStructureBlock | lifecycle, collision | Split collision, child picking, removal. Check empty shape handling. |
 | RayReceiverControllerBlock | structure, collision | Tall placement and shapes. Check live selection. |

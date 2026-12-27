@@ -19,7 +19,7 @@ priv fn idle_motion() -> Motion {
     Motion {kind:0u8,dim:0i32,x:0i32,y:0i32,z:0i32,pitch:0.0f32,yaw:0.0f32,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32}
 }
 priv struct Scene {
-    pub slots: [Motion; 128]
+    pub slots: Vec<Motion>
     pub meshes: [u32; 6]
     pub textures: [u32; 6]
     pub world_epoch: u64
@@ -34,7 +34,7 @@ priv struct Scene {
     pub panel: Panel
 }
 priv fn new_scene() -> Scene {
-    Scene { slots:[idle_motion(); 128],meshes:[0u32; 6],textures:[0u32; 6],world_epoch:0u64,dim_epoch:0u64,epoch:0u64,parts_ready:false,retry_parts:0u64,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
+    Scene { slots:Vec.filled<Motion>(128u64,idle_motion()),meshes:[0u32; 6],textures:[0u32; 6],world_epoch:0u64,dim_epoch:0u64,epoch:0u64,parts_ready:false,retry_parts:0u64,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
 }
 priv fn advance_pose(mut v: Motion,w: marrow.WorldInfo) {
     let angle: f32 = solar_phase(w.day_time)*360.0f32
@@ -47,8 +47,9 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return }
     let .Some(lease) = marrow.state_claim_server<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
+    while lease.value.slots.len() <= i { lease.value.slots.push(idle_motion()) }
     let kind: u8 = if m.receiver { 2u8 } else { 1u8 }
-    let v: Motion = lease.value.slots[i].clone()
+    let v: Motion = lease.value.slots.view_of()[i].clone()
     let fresh: bool = v.kind != kind || v.x != m.x || v.y != m.y || v.z != m.z || v.dim != m.dim
     if fresh {
         v = Motion { kind:kind,dim:m.dim,x:m.x,y:m.y,z:m.z,pitch:if m.receiver { 270.0f32 } else { 90.0f32 },yaw:180.0f32,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32 }
@@ -65,12 +66,12 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     if !v.shaped || now != v.stamp+1u64 { v.shaped = publish_shapes(m) }
     v.stamp = now
     if pose_clock(m.dim,w) is .Some(clock) { advance_pose(mut v,clock) }
-    lease.value.slots[i] = v.clone()
+    let cells = lease.value.slots.view_of_mut(); cells[i] = v.clone()
     if !fresh && !urgent && (marrow.Core.tick()+i)%5u64 != 0u64 { return }
     let p: [u8; 35] = [0u8; 35]
     p[34] = v.charge
     p[0] = kind
-    p[1] = i.to_u8()
+    p[1] = (i%128u64).to_u8()
     wire.put_i32_le(mut p,2u64,m.dim)
     wire.put_i32_le(mut p,6u64,m.x)
     wire.put_i32_le(mut p,10u64,m.y)
@@ -78,13 +79,32 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     wire.put_u32_le(mut p,18u64,v.pitch.to_bits())
     wire.put_u32_le(mut p,22u64,v.yaw.to_bits())
     wire.put_u64_le(mut p,26u64,v.shot)
-    let _: bool = marrow.Net.send_tracking(m.dim,m.x >> 4i32,m.z >> 4i32,prim.id_hash_full("dysoncubeproject:pose_v2"),p)
+    let _: bool = marrow.Net.send_tracking(m.dim,m.x >> 4i32,m.z >> 4i32,prim.id_hash_full("dysoncubeproject:pose_v3"),p)
 }
 priv fn visible_machine(v: Motion,dim: i32) -> bool needs { marrow.WorldRead } {
     if v.kind == 0u8 || v.dim != dim || !marrow.WorldRead.is_loaded(dim,v.x >> 4i32,v.z >> 4i32) { return false }
     let id: str = if v.kind == 2u8 { "dysoncubeproject:ray_receiver_controller" } else { "dysoncubeproject:em_railejector_controller" }
     let .Some(state) = marrow.WorldRead.block_state_id(id) else { return false }
     state != 0u32 && state != marrow.BLOCK_UNLOADED && marrow.WorldRead.get_block(dim,v.x,v.y,v.z) == state
+}
+// The packet index is a lookup hint only. A remote peer cannot allocate
+// a giant slot array by advertising a high directory offset. Only visible,
+// loaded controllers reach this function. Recycle expired local slots.
+priv fn receive_motion(mut scene: Scene,v: Motion,hint: u64) {
+    let n = scene.slots.len()
+    let empty = n
+    for j in 0u64..n {
+        let i = (hint+j)%n
+        let old = scene.slots.view_of()[i].clone()
+        if old.kind == 0u8 {
+            if empty == n { empty = i }
+        } else if old.dim == v.dim && old.x == v.x && old.y == v.y && old.z == v.z {
+            let cells = scene.slots.view_of_mut(); cells[i] = v.clone()
+            return
+        }
+    }
+    if empty == n { scene.slots.push(v.clone()) }
+    else { let cells = scene.slots.view_of_mut(); cells[empty] = v.clone() }
 }
 priv fn client_motion() needs { marrow.Ui, marrow.Core, marrow.WorldRead, marrow.Net } {
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
@@ -94,22 +114,22 @@ priv fn client_motion() needs { marrow.Ui, marrow.Core, marrow.WorldRead, marrow
     let world: Option<marrow.WorldInfo> = marrow.WorldRead.world_info(dim)
     let clock: Option<marrow.WorldInfo> = .None
     if world is .Some(w) { clock = pose_clock(dim,w) }
-    for i in 0u64..128u64 {
-        if lease.value.slots[i].kind == 0u8 { continue }
-        let v: Motion = lease.value.slots[i].clone()
+    for i in 0u64..lease.value.slots.len() {
+        if lease.value.slots.view_of()[i].kind == 0u8 { continue }
+        let v: Motion = lease.value.slots.view_of()[i].clone()
         v.age += 1u32
         if v.age > 20u32 || !visible_machine(v,dim) { v.kind = 0u8 }
         else if clock is .Some(w) { advance_pose(mut v,w) }
-        lease.value.slots[i] = v
+        let cells = lease.value.slots.view_of_mut(); cells[i] = v
     }
     let p: [u8; 36] = [0u8; 36]
     for j in 0u32..128u32 {
-        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:pose_v2"),mut p) else { break }
+        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:pose_v3"),mut p) else { break }
         if n != 35u32 || p[34] >= 120u8 || p[1] >= 128u8 || (p[0] != 1u8 && p[0] != 2u8) { continue }
         let v: Motion = Motion { kind:p[0],dim:wire.get_i32_le(p,2u64),x:wire.get_i32_le(p,6u64),y:wire.get_i32_le(p,10u64),z:wire.get_i32_le(p,14u64),
             pitch:std.f32.from_bits(wire.get_u32_le(p,18u64)),yaw:std.f32.from_bits(wire.get_u32_le(p,22u64)),shaped:false,charge:p[34],shot:wire.get_u64_le(p,26u64),stamp:0u64,age:0u32 }
         if !(v.pitch >= 0.0f32 && v.pitch <= 360.0f32 && v.yaw >= 0.0f32 && v.yaw <= 180.0f32) { continue }
-        if visible_machine(v,dim) { lease.value.slots[p[1].to_u64()] = v }
+        if visible_machine(v,dim) { receive_motion(mut lease.value,v,p[1].to_u64()) }
     }
     if world is .Some(w) { client_cues(lease.value,w) }
 }
@@ -195,9 +215,9 @@ pub fn on_world_render_instanced() -> u32 needs { marrow.Ui, marrow.Core, marrow
     let epoch: u64 = marrow.WorldRead.appearance_epoch()
     if lease.value.epoch != epoch { release_parts(mut lease.value); lease.value.epoch = epoch }
     let count: u32 = 0u32
-    for i in 0u64..128u64 {
-        if lease.value.slots[i].kind == 0u8 { continue }
-        let v: Motion = lease.value.slots[i].clone()
+    for i in 0u64..lease.value.slots.len() {
+        if lease.value.slots.view_of()[i].kind == 0u8 { continue }
+        let v: Motion = lease.value.slots.view_of()[i].clone()
         if !in_render_range(v,cam) { continue }
         if !lease.value.parts_ready && marrow.Core.tick() >= lease.value.retry_parts {
             load_parts(mut lease.value)
@@ -245,7 +265,7 @@ priv fn refresh_identity(mut scene: Scene,id: marrow.WorldIdentity) {
     scene.panel = blank_panel()
     scene.jitter = 0u64
     scene.retry_parts = 0u64
-    for i in 0u64..128u64 { scene.slots[i] = idle_motion() }
+    for i in 0u64..scene.slots.len() { let cells = scene.slots.view_of_mut(); cells[i] = idle_motion() }
 }
 
 test "client level and world changes invalidate pending actions and effects without losing mesh handles" {
@@ -256,19 +276,19 @@ test "client level and world changes invalidate pending actions and effects with
     refresh_identity(mut scene,id)
     scene.panel.pending = 153u8
     scene.panel.token = 99u64
-    scene.slots[127].kind = 1u8
-    scene.slots[127].shot = 345u64
+    let cells = scene.slots.view_of_mut(); cells[127].kind = 1u8
+    let cells = scene.slots.view_of_mut(); cells[127].shot = 345u64
     scene.meshes[0] = 100u32
     refresh_identity(mut scene,id)
-    assert scene.panel.pending == 153u8 && scene.slots[127].shot == 345u64
+    assert scene.panel.pending == 153u8 && scene.slots.view_of()[127].shot == 345u64
     id.dim_epoch += 1u64
     refresh_identity(mut scene,id)
     assert scene.panel.pending == 0u8 && scene.panel.token == 0u64
-    assert scene.slots[127].kind == 0u8 && scene.slots[127].shot == 0u64
-    scene.slots[0].kind = 2u8
+    assert scene.slots.view_of()[127].kind == 0u8 && scene.slots.view_of()[127].shot == 0u64
+    let cells = scene.slots.view_of_mut(); cells[0].kind = 2u8
     id.world_epoch += 1u64
     refresh_identity(mut scene,id)
-    assert scene.slots[0].kind == 0u8 && scene.meshes[0] == 100u32
+    assert scene.slots.view_of()[0].kind == 0u8 && scene.meshes[0] == 100u32
 }
 
 // Source 1.21.1 DimensionType.timeOfDay evaluates fixed_time even when
@@ -332,4 +352,25 @@ test "controller view distance uses camera to block center and strict 64 block r
     cam.z = 123.5f64
     cam.x -= 64.0f64
     assert !in_render_range(v,cam)
+}
+
+test "client poses sharing a directory hint remain independent and recycle expired slots" {
+    let scene = new_scene()
+    let v = idle_motion()
+    v.kind = 1u8
+    for i in 0u64..129u64 {
+        v.x = i.to_i32()
+        receive_motion(mut scene,v,i%128u64)
+    }
+    assert scene.slots.len() == 129u64
+    v.pitch = 27.0f32
+    receive_motion(mut scene,v,0u64)
+    assert scene.slots.view_of()[0].pitch == 0.0f32
+    assert scene.slots.view_of()[128].pitch == 27.0f32
+    { let cells = scene.slots.view_of_mut(); cells[0] = idle_motion() }
+    receive_motion(mut scene,v,0u64)
+    assert scene.slots.view_of()[0].kind == 0u8
+    v.x = 500i32
+    receive_motion(mut scene,v,0u64)
+    assert scene.slots.len() == 129u64 && scene.slots.view_of()[0].x == 500i32
 }

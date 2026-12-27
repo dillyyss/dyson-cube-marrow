@@ -2,7 +2,7 @@ Mod {
     id: "dyson-cube-marrow"
     name: "Dyson Cube Project (Unofficial Marrow Edition)"
     version: "0.0.1"
-    sdk: "^0.3.17"
+    sdk: "^0.3.18"
     side: .Both
     namespaces: ["dysoncubeproject"]
     mc: ["26.4.1"]
