@@ -1,0 +1,114 @@
+namespace dyson_cube_marrow
+
+// Each directory slot has its own independent save so a synchronous port
+// callback cannot be overwritten by another machine's directory flush.
+priv fn rail_key(at: u64) -> u64 { 0x4443505241494C00u64+at }
+priv fn reset_rail(at: u64,m: Machine) -> bool needs { marrow.Save } {
+    let b: [u8; 64] = [0u8; 64]
+    encode_machine(mut b,0u64,m)
+    wire.put_u64_le(mut b,56u64,rail_key(at))
+    marrow.Save.save_blob(rail_key(at),b)
+}
+priv fn read_rail(at: u64,m: Machine) -> Option<[u8; 64]> needs { marrow.Save } {
+    let b: [u8; 64] = [0u8; 64]
+    if marrow.Save.load_blob(rail_key(at),mut b) != 64i64 || wire.get_u64_le(b,56u64) != rail_key(at) { return .None }
+    let v: Machine = machine_at(b,0u64)
+    if b[0] != 1u8 || v.dim != m.dim || v.x != m.x || v.y != m.y || v.z != m.z || v.hi != m.hi || v.lo != m.lo { return .None }
+    if b[1] > 64u8 || b[2] > 30u8 || b[3] >= 120u8 || b[40] > 64u8 || b[41] > 4u8 || (b[40] == 0u8) != (b[41] == 0u8) { return .None }
+    if wire.get_u32_le(b,20u64) > defaults().ejector_buffer { return .None }
+    .Some(b)
+}
+priv fn rail_id(kind: u8) -> str {
+    if kind == 1u8 { return "dysoncubeproject:beam" }
+    if kind == 2u8 { return "dysoncubeproject:beam_package" }
+    if kind == 3u8 { return "dysoncubeproject:solar_sail" }
+    if kind == 4u8 { return "dysoncubeproject:solar_sail_package" }
+    ""
+}
+priv fn rail_io(mut b: [u8],r: marrow.PortIoRequest) -> i64 {
+    if r.op != marrow.PORT_IO_OP_INSERT || r.meta_id != 0u32 || r.amount <= 0i64 ||
+        (r.slot_start != 0u32 && r.slot_start != marrow.PORT_IO_SLOT_ANY) { return 0i64 }
+    if r.domain == marrow.PORT_DOMAIN_ENERGY {
+        if r.resource_hash != content.CanonicalKey.energy("marrow","fe").id_hash { return 0i64 }
+        let stored: u32 = wire.get_u32_le(b,20u64)
+        let n: i64 = std.num.min(r.amount,(defaults().ejector_buffer-stored).to_i64())
+        if !r.simulate { wire.put_u32_le(mut b,20u64,stored+n.to_u32()) }
+        return n
+    }
+    if r.domain != marrow.PORT_DOMAIN_ITEM { return 0i64 }
+    for k in 1u32..5u32 {
+        if prim.id_hash_full(rail_id(k.to_u8())) != r.resource_hash { continue }
+        if b[41] != 0u8 && b[41] != k.to_u8() { return 0i64 }
+        let n: i64 = std.num.min(r.amount,64i64-b[40].to_i64())
+        if !r.simulate { b[41] = k.to_u8(); b[40] += n.to_u8() }
+        return n
+    }
+    0i64
+}
+// Titanium 1.21-4.0.40 ProgressBarComponent.tickBar increments by one,
+// runs work, resets progress, then finishes. ServerTick decrements cooldown last.
+priv fn rail_step(mut b: [u8],s: Sphere,w: marrow.WorldInfo,sky: bool) -> Option<Sphere> {
+    let c: Rules = defaults()
+    if b[2] > 0u8 { b[2] -= 1u8; b[3] = 0u8; return .None }
+    let .Some(item) = cargo(rail_id(b[41])) else { b[3] = 0u8; return .None }
+    let e: Ejector = Ejector { ramp: b[1].to_u32(), cooldown: 0u32, energy: wire.get_u32_le(b,20u64), count: b[40].to_u32() }
+    let (checked,ok) = can_increase(s,c,e,item,!daylight(w),w.rain > 0.2f32,sky,solar_phase(w.day_time)*360.0f32)
+    b[1] = checked.ramp.to_u8()
+    if !ok { b[3] = 0u8; return .None }
+    let paid: Ejector = work(checked,c)
+    wire.put_u32_le(mut b,20u64,paid.energy)
+    b[3] += 1u8
+    if b[3] < 120u8 { return .None }
+    let (out,next) = finish(s,c,paid,item)
+    b[3] = 0u8
+    b[1] = next.ramp.to_u8()
+    b[2] = (next.cooldown-1u32).to_u8()
+    b[40] = next.count.to_u8()
+    if b[40] == 0u8 { b[41] = 0u8 }
+    wire.put_u64_le(mut b,48u64,w.game_time.to_u64())
+    .Some(out)
+}
+priv fn run_rail(at: u64,m: Machine) needs { marrow.Save, marrow.WorldRead } {
+    let .Some(b) = read_rail(at,m) else { return }
+    if b[2] == 0u8 && b[40] == 0u8 && b[3] == 0u8 { return }
+    let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return }
+    let .Some(s) = load_sphere(m.hi,m.lo) else { return }
+    let sky: bool = overworld(m.dim) && marrow.WorldRead.sees_sky(m.dim,m.x,m.y+2i32,m.z)
+    let completed: Option<Sphere> = rail_step(mut b,s,w,sky)
+    if !marrow.Save.save_blob(rail_key(at),b) { return }
+    if completed is .Some(out) { let _: bool = save_sphere(m.hi,m.lo,out) }
+}
+
+test "filter, dry runs, warmup, cooldown and actual beam launch" {
+    let b: [u8; 64] = [0u8; 64]
+    let r: marrow.PortIoRequest = marrow.port_io_request_empty()
+    r.op = marrow.PORT_IO_OP_INSERT
+    r.amount = 1i64
+    r.resource_hash = prim.id_hash_full("minecraft:stone")
+    assert rail_io(mut b,r) == 0i64
+    r.resource_hash = prim.id_hash_full("dysoncubeproject:beam_package")
+    r.simulate = true
+    assert rail_io(mut b,r) == 1i64 && b[40] == 0u8
+    r.simulate = false
+    assert rail_io(mut b,r) == 1i64
+    r.resource_hash = prim.id_hash_full("dysoncubeproject:beam")
+    assert rail_io(mut b,r) == 0i64
+    r.domain = marrow.PORT_DOMAIN_ENERGY
+    r.resource_hash = content.CanonicalKey.energy("marrow","fe").id_hash
+    r.amount = 500000i64
+    assert rail_io(mut b,r) == 400000i64
+    let w: marrow.WorldInfo = marrow.world_info_empty()
+    w.day_time = 3000i64
+    let s: Sphere = empty_sphere()
+    let _ = rail_step(mut b,s,w,true)
+    assert b[3] == 1u8
+    let _ = rail_step(mut b,s,w,false)
+    assert b[3] == 0u8
+    for i in 0u32..120u32 { let _ = rail_step(mut b,s,w,true) }
+    assert b[1] == 1u8 && b[2] == 29u8 && b[40] == 1u8
+    for i in 0u32..148u32 { let _ = rail_step(mut b,s,w,true) }
+    assert b[3] == 119u8
+    let .Some(out) = rail_step(mut b,s,w,true) else { assert false; return }
+    assert out.beams == 4u32 && b[40] == 0u8 && b[41] == 0u8
+    assert wire.get_u32_le(b,20u64) == 395200u32
+}

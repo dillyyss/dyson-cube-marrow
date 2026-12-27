@@ -111,13 +111,13 @@ test "full clearance includes unoccupied corners and rejects unloaded boundaries
 
 // Marrow stages the placed block before dispatch. Only exempt the expected
 // controller in the bottom center. Never replace or clear an obstructing cell.
-pub fn on_block_place() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+pub fn on_block_place() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let ev: marrow.EventContext = marrow.Core.event_context()
     let receiver: bool = ev.block_hash == prim.id_hash_full("dysoncubeproject:ray_receiver_controller")
     if !receiver && ev.block_hash != prim.id_hash_full("dysoncubeproject:em_railejector_controller") { return false }
     let name: str = if receiver { "dysoncubeproject:ray_receiver_controller" } else { "dysoncubeproject:em_railejector_controller" }
     let state: u32 = marrow.WorldRead.block_state_id(name) ?? marrow.BLOCK_UNLOADED
-    if !clearance(receiver,ev.dim,ev.x,ev.y,ev.z,state) {
+    if !clearance(receiver,ev.dim,ev.x,ev.y,ev.z,state) || !bind_placement(ev,receiver) {
         marrow.Core.cancel_event()
         return false
     }

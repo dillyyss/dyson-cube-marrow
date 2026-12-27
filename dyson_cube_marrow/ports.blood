@@ -1,0 +1,107 @@
+namespace dyson_cube_marrow
+
+priv fn rail_port(m: Machine,domain: u64,cap: i64) -> bool needs { marrow.WorldWrite } {
+    if marrow.WorldWrite.port_set_flags(m.dim,m.x,m.y,m.z,prim.FACE_NONE,domain,marrow.PORT_FLAG_DYNAMIC) { return true }
+    if !marrow.WorldWrite.port_register(m.dim,m.x,m.y,m.z,prim.FACE_NONE,domain,marrow.PORT_ACCESS_INSERT,cap) { return false }
+    if marrow.WorldWrite.port_set_flags(m.dim,m.x,m.y,m.z,prim.FACE_NONE,domain,marrow.PORT_FLAG_DYNAMIC) { return true }
+    let _: bool = marrow.WorldWrite.port_unregister(m.dim,m.x,m.y,m.z,prim.FACE_NONE,domain)
+    false
+}
+priv fn close_rail(m: Machine) needs { marrow.WorldWrite } {
+    let _: bool = marrow.WorldWrite.port_unregister(m.dim,m.x,m.y,m.z,prim.FACE_NONE,marrow.PORT_DOMAIN_ITEM)
+    let _: bool = marrow.WorldWrite.port_unregister(m.dim,m.x,m.y,m.z,prim.FACE_NONE,marrow.PORT_DOMAIN_ENERGY)
+}
+priv fn rail_view(b: [u8],domain: u64) -> marrow.PortSlotView {
+    let v: marrow.PortSlotView = marrow.port_slot_view_empty()
+    if domain == marrow.PORT_DOMAIN_ENERGY {
+        v.capacity = defaults().ejector_buffer.to_i64()
+        v.amount = wire.get_u32_le(b,20u64).to_i64()
+        if v.amount > 0i64 { v.resource_hash = content.CanonicalKey.energy("marrow","fe").id_hash }
+    } else {
+        v.capacity = 64i64
+        v.amount = b[40].to_i64()
+        if v.amount > 0i64 { v.resource_hash = prim.id_hash_full(rail_id(b[41])) }
+    }
+    v
+}
+pub fn on_port_io() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    let .Some(r) = marrow.WorldWrite.port_io_request() else { return false }
+    if r.domain != marrow.PORT_DOMAIN_ITEM && r.domain != marrow.PORT_DOMAIN_ENERGY { return false }
+    let .Some(data) = directory_read() else { return false }
+    for i in 0u64..128u64 {
+        let at: u64 = 8u64+i*40u64
+        if data[at] != 1u8 { continue }
+        let m: Machine = machine_at(data,at)
+        if m.dim != r.dim || m.x != r.x || m.y != r.y || m.z != r.z { continue }
+        if !footprint_loaded(m) { return false }
+        let .Some(child) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return false }
+        let .Some(expected) = marrow.WorldRead.block_state_id("dysoncubeproject:em_railejector_controller") else { return false }
+        let .Some((state,intact)) = inspect_machine(m,child) else { return false }
+        if expected == 0u32 || child == 0u32 || state != expected || !intact { return false }
+        let .Some(b) = read_rail(at,m) else { return false }
+        if r.op == marrow.PORT_IO_OP_QUERY {
+            let page: [marrow.PortSlotView; 1] = [rail_view(b,r.domain)]
+            if r.slot_start != 0u32 || r.amount <= 0i64 { return marrow.port_io_reply_slots(1u32,page[0u64..0u64]) }
+            return marrow.port_io_reply_slots(1u32,page)
+        }
+        let moved: i64 = rail_io(mut b,r)
+        if moved > 0i64 && !r.simulate && !marrow.Save.save_blob(rail_key(at),b) { return marrow.port_io_reply_amount(0i64) }
+        return marrow.port_io_reply_amount(moved)
+    }
+    false
+}
+
+
+test "server port request, saved progress, roof interruption and controller removal" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    let w: marrow.WorldInfo = marrow.world_info_empty()
+    w.day_time = 3000i64
+    marrow.sim_set_world_info(sim,0i32,w)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        let name = std.bytes.of_str("minecraft:overworld")
+        assert marrow.sim_set_dimension_name_locked(mut st,0i32,name.view_of())
+    })
+    marrow.sim_register_block_state(sim,66u32,"dysoncubeproject:em_railejector_controller",true,marrow.BLOCK_KNOWN,2.0f32,[])
+    marrow.sim_register_block_state(sim,67u32,"dysoncubeproject:multiblock_structure",true,marrow.BLOCK_KNOWN,2.0f32,[])
+    let m: Machine = Machine { dim: 0i32,x: 4i32,y: 60i32,z: 4i32,receiver: false,hi: 2u64,lo: 3u64 }
+    provide { marrow.SimHost(sim) } {
+        let .Some(d) = directory_read() else { assert false; return }
+        encode_machine(mut d,8u64,m)
+        assert marrow.Save.save_blob(DIRECTORY,d)
+        assert reset_rail(8u64,m)
+        marrow.WorldWrite.set_block(0i32,4i32,60i32,4i32,66u32)
+        for i in 0i32..27i32 {
+            let (x,y,z) = child_offset(i)
+            if structure_child(false,x,y,z) { marrow.WorldWrite.set_block(0i32,4i32+x,60i32+y,4i32+z,67u32) }
+        }
+        assert on_server_tick() == 1u64
+        assert rail_port(m,marrow.PORT_DOMAIN_ITEM,64i64)
+    }
+    let r: marrow.PortIoRequest = marrow.port_io_request_empty()
+    r.op = marrow.PORT_IO_OP_INSERT
+    r.amount = 2i64
+    r.x = 4i32
+    r.y = 60i32
+    r.z = 4i32
+    r.resource_hash = prim.id_hash_full("dysoncubeproject:beam")
+    marrow.sim_set_port_io_request(sim,.Some(r))
+    provide { marrow.SimHost(sim) } { assert on_port_io() }
+    let .Some(reply) = marrow.sim_take_port_io_reply(sim) else { assert false; return }
+    assert reply.amount_or_total == 2i64
+    marrow.sim_set_port_io_request(sim,.None)
+    provide { marrow.SimHost(sim) } {
+        assert on_server_tick() == 1u64
+        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        assert b[3] == 1u8 && b[40] == 2u8
+        marrow.WorldWrite.set_block(0i32,4i32,63i32,4i32,9u32)
+        assert on_server_tick() == 1u64
+        let .Some(stopped) = read_rail(8u64,m) else { assert false; return }
+        assert stopped[3] == 0u8 && stopped[40] == 2u8
+        marrow.WorldWrite.set_block(0i32,4i32,60i32,4i32,0u32)
+        assert on_server_tick() == 0u64
+        assert marrow.WorldRead.get_block(0i32,4i32,62i32,4i32) == 0u32
+        assert marrow.WorldRead.get_block(0i32,4i32,63i32,4i32) == 9u32
+    }
+}
