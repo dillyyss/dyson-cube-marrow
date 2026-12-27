@@ -11,7 +11,7 @@ priv fn held_max(b: [u8]) -> u8 {
 }
 priv fn held_read(hi: u64,lo: u64) -> Option<[u8; 40]> needs { marrow.Save } {
     let .Some((b,_)) = record_read(hi,lo,3u32) else { return .None }
-    if b[27] > 1u8 || (b[27] == 1u8 && b[25] != 5u8) { return .None }
+    if b[27] > 2u8 || (b[27] != 0u8 && b[25] != 5u8) { return .None }
     if b[25] == 5u8 && (b[26] > 99u8 || held_hash(b) == 0u64) { return .None }
     if b[24] > held_max(b) || b[25] > 5u8 || (b[24] == 0u8) != (b[25] == 0u8) { return .None }
     .Some(b)
@@ -83,7 +83,7 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
         if !marrow.stack_handle_is_empty(stack) {
             if stack.aux_val >= 4294967295u64 || stack.amount <= 0i64 || stack.amount > 99i64 { return false }
             meta = stack.aux_val.to_u32()
-            if old[24] > 0u8 && (meta != carried || (meta != 0u32 && stack.key.bits != held_hash(old))) { return false }
+
             for i in 1u8..5u8 {
                 if meta == 0u32 && stack.key.bits == prim.id_hash_full(rail_id(i)) { kind = i; break }
             }
@@ -99,11 +99,11 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
         }
     }
     let max = held_max(old)
-    let different = kind != old[25] || (kind == 5u8 && incoming != held_hash(old))
+    let different = meta != carried || kind != old[25] || (kind == 5u8 && incoming != held_hash(old))
     if collect && (old[24] == 0u8 || old[24] >= max || different || count == 0u8) { return false }
     if old[24] > 0u8 && kind != 0u8 && different {
         if limit != 99i64 { return false }
-        return swap_plain(id,slot,at,old,rail,kind,count,incoming,capacity)
+        return swap_cursor(id,slot,at,old,rail,kind,count,incoming,capacity,meta,carried)
     }
     let delta: i64 = 0i64
     if collect { delta = -std.num.min(count.to_i64(),max.to_i64()-old[24].to_i64()) }
@@ -122,7 +122,7 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
     let hash = if old[24] != 0u8 { held_hash(old) } else if kind == 5u8 { incoming } else { prim.id_hash_full(rail_id(item)) }
     next[26] = if next[25] != 5u8 { 0u8 } else if old[24] == 0u8 { capacity } else { max }
     wire.put_u64_le(mut next,32u64,if item == 5u8 && old[24].to_i64() != delta { hash } else { 0u64 })
-    next[27] = if next[24] != 0u8 && meta != 0u32 { 1u8 } else { 0u8 }
+    next[27] = if next[24] == 0u8 || meta == 0u32 { 0u8 } else if old[24] == 0u8 { 1u8 } else { old[27] }
     if old[24] == 0u8 && meta != 0u32 && !stage_patch(next,meta) { return false }
     if slot != 0u8 && marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,hash,meta,delta,0u16,true).moved != delta { return false }
     if delta > 0i64 && !held_write(next) { return false }
@@ -243,12 +243,14 @@ test "drag divides across player and machine, retaining the remainder" {
     }
 }
 
-priv fn swap_plain(id: u32,slot: u8,at: u64,held: [u8; 40],rail: [u8; 64],kind: u8,count: u8,incoming: u64,capacity: u8) -> bool needs { marrow.Save, marrow.WorldWrite } {
+priv fn swap_cursor(id: u32,slot: u8,at: u64,held: [u8; 40],rail: [u8; 64],kind: u8,count: u8,incoming: u64,capacity: u8,meta: u32,carried: u32) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
     let next = held.clone()
     next[24] = count
     next[25] = kind
     next[26] = if kind == 5u8 { capacity } else { 0u8 }
     wire.put_u64_le(mut next,32u64,incoming)
+    next[27] = if meta == 0u32 { 0u8 } else if held[27] == 1u8 { 2u8 } else { 1u8 }
+    if meta != 0u32 && !stage_patch(next,meta) { return false }
     if slot == 0u8 {
         let replacement = rail.clone()
         replacement[40] = held[24]
@@ -261,14 +263,14 @@ priv fn swap_plain(id: u32,slot: u8,at: u64,held: [u8; 40],rail: [u8; 64],kind: 
     let index = slot.to_u16()-1u16
     let from = if kind == 5u8 { incoming } else { prim.id_hash_full(rail_id(kind)) }
     let into = held_hash(held)
-    let removed = marrow.WorldWrite.player_inventory_transfer(id,index,from,0u32,-count.to_i64(),0u16,false)
+    let removed = marrow.WorldWrite.player_inventory_transfer(id,index,from,meta,-count.to_i64(),0u16,false)
     if removed.moved == 0i64 { return false }
     if removed.moved == -count.to_i64() {
-        let put = marrow.WorldWrite.player_inventory_transfer(id,index,into,0u32,held[24].to_i64(),0u16,false)
+        let put = marrow.WorldWrite.player_inventory_transfer(id,index,into,carried,held[24].to_i64(),0u16,false)
         if put.moved == held[24].to_i64() && held_write(next) { return true }
-        if put.moved > 0i64 { let _ = marrow.WorldWrite.player_inventory_transfer(id,index,into,0u32,-put.moved,0u16,false) }
+        if put.moved > 0i64 { let _ = marrow.WorldWrite.player_inventory_transfer(id,index,into,carried,-put.moved,0u16,false) }
     }
-    let _ = marrow.WorldWrite.player_inventory_transfer(id,index,from,0u32,-removed.moved,0u16,false)
+    let _ = marrow.WorldWrite.player_inventory_transfer(id,index,from,meta,-removed.moved,0u16,false)
     false
 }
 

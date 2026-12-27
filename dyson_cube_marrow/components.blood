@@ -1,10 +1,10 @@
 namespace dyson_cube_marrow
 
 // Store canonical component bytes, never the transient host meta_id. Only an
-// empty cursor can create this record, so a failed pickup cannot displace a
+// inactive record can be staged, so a failed swap cannot displace a
 // different live stack. Offsets 8..31 bind player UUID and item identity.
 priv fn patch_key(b: [u8]) -> u64 {
-    record_key(wire.get_u64_le(b,8u64),wire.get_u64_le(b,16u64),4u32)
+    record_key(wire.get_u64_le(b,8u64),wire.get_u64_le(b,16u64),if b[27] == 2u8 { 5u32 } else { 4u32 })
 }
 priv fn checked_patch(meta: u32,patch: [u8]) -> bool needs { marrow.WorldRead } {
     if meta == 0u32 || meta == 4294967295u32 || patch.len() <= 12u64 || patch.len() > 4096u64 { return false }
@@ -48,7 +48,7 @@ priv fn restore_meta(b: [u8]) -> Option<u32> needs { marrow.Save, marrow.WorldRe
     .Some(meta)
 }
 
-test "component cursor roundtrip retains patch, rejects plain merging and survives a reload" {
+test "component cursor roundtrip retains patch, distinguishes plain stacks and survives a reload" {
     let sim = marrow.sim_new()
     defer { marrow.sim_close(move sim) }
     let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d {x:0.0f64,y:60.0f64,z:0.0f64})
@@ -68,7 +68,12 @@ test "component cursor roundtrip retains patch, rejects plain merging and surviv
         let .Some(b) = held_read(1u64,2u64) else { assert false; return }
         assert b[24] == 4u8 && b[27] == 1u8
         assert on_world_load()
-        assert !cursor_click(1u32,m,8u64,9u32,42u8,b)
+        assert cursor_click(1u32,m,8u64,9u32,42u8,b)
+        let .Some(plain) = held_read(1u64,2u64) else { assert false; return }
+        assert plain[24] == 7u8 && plain[27] == 0u8
+        assert cursor_click(1u32,m,8u64,9u32,42u8,plain)
+        let .Some(back) = held_read(1u64,2u64) else { assert false; return }
+        assert back[27] == 1u8 && back[24] == 4u8
         assert !cursor_click(1u32,m,8u64,9u32,40u8,b)
         assert cursor_click(1u32,m,8u64,9u32,43u8,b)
         let out = marrow.WorldRead.player_slot_get(1u32,2u16)
@@ -77,5 +82,83 @@ test "component cursor roundtrip retains patch, rejects plain merging and surviv
         assert out.amount == 4i64 && checked_patch(out.aux_val.to_u32(),raw[0u64..n.to_u64()])
         assert marrow.WorldRead.player_slot_get(1u32,0u16).amount == 3i64
         assert marrow.WorldRead.player_slot_get(1u32,1u16).amount == 7i64
+    }
+}
+
+test "different patches on the same item swap without overwriting the active recovery record" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d {x:0.0f64,y:60.0f64,z:0.0f64})
+    let v = marrow.player_vitals_empty()
+    v.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(sim,1u32,.Some(v))
+    let m = Machine {dim:0i32,x:0i32,y:60i32,z:0i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        let x = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{tier:1}")
+        let y = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{tier:2}")
+        assert x != y && x != 4294967295u32 && y != 4294967295u32
+        let s = marrow.StackHandle {key:resource.key_from_bits(prim.id_hash_full("minecraft:stone")),amount:3i64,aux_val:x.to_u64()}
+        assert marrow.WorldWrite.set_player_slot(1u32,0u16,s)
+        s.amount = 9i64
+        s.aux_val = y.to_u64()
+        assert marrow.WorldWrite.set_player_slot(1u32,1u16,s)
+        let .Some(a) = held_read(1u64,2u64) else { assert false; return }
+        assert cursor_click(1u32,m,8u64,9u32,41u8,a)
+        let .Some(b) = held_read(1u64,2u64) else { assert false; return }
+        assert cursor_click(1u32,m,8u64,9u32,42u8,b)
+        let .Some(c) = held_read(1u64,2u64) else { assert false; return }
+        assert c[27] == 2u8 && c[24] == 9u8 && patch_key(c) != patch_key(b)
+        let raw: [u8; 4096] = [0u8; 4096]
+        let n = read_patch(c,mut raw)
+        assert checked_patch(y,raw[0u64..n]) && !checked_patch(x,raw[0u64..n])
+        let prior = read_patch(b,mut raw)
+        assert checked_patch(x,raw[0u64..prior])
+        assert marrow.Save.save_blob(patch_key(c),[1u8,2u8])
+        assert !return_cursor(1u32,c)
+        let .Some(retained) = held_read(1u64,2u64) else { assert false; return }
+        assert retained[24] == 9u8 && retained[27] == 2u8
+        assert marrow.WorldRead.player_slot_get(1u32,1u16).amount == 3i64
+    }
+}
+
+test "fresh server reconstructs cursor from saved bytes with no inherited metadata table" {
+    let first = marrow.sim_new()
+    let held: [u8; 40] = [0u8; 40]
+    let side: [u8; 4128] = [0u8; 4128]
+    let length: i64 = 0i64
+    let original: [u8; 4096] = [0u8; 4096]
+    let size: i64 = 0i64
+    provide { marrow.SimHost(first) } {
+        let .Some(h) = held_read(11u64,12u64) else { assert false; return }
+        held = h
+        held[24] = 3u8
+        held[25] = 5u8
+        held[26] = 64u8
+        held[27] = 1u8
+        wire.put_u64_le(mut held,32u64,prim.id_hash_full("minecraft:stone"))
+        let meta = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{tier:12}")
+        size = marrow.WorldRead.component_export(meta,mut original)
+        assert stage_patch(held,meta)
+        length = marrow.Save.load_blob(patch_key(held),mut side)
+        assert size > 12i64 && length == size+32i64
+    }
+    marrow.sim_close(move first)
+    let second = marrow.sim_new()
+    defer { marrow.sim_close(move second) }
+    let _ = marrow.sim_add_player(second,1u32,0i32,marrow.Vec3d {x:0.0f64,y:60.0f64,z:0.0f64})
+    let v = marrow.player_vitals_empty()
+    v.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(second,1u32,.Some(v))
+    provide { marrow.SimHost(second) } {
+        let _ = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{tier:99}")
+        assert held_write(held)
+        assert !return_cursor(1u32,held)
+        assert marrow.Save.save_blob(patch_key(held),side[0u64..length.to_u64()])
+        let .Some(reloaded) = held_read(11u64,12u64) else { assert false; return }
+        assert return_cursor(1u32,reloaded)
+        let s = marrow.WorldRead.player_slot_get(1u32,0u16)
+        assert s.amount == 3i64 && checked_patch(s.aux_val.to_u32(),original[0u64..size.to_u64()])
+        let .Some(empty) = held_read(11u64,12u64) else { assert false; return }
+        assert empty[24] == 0u8 && empty[27] == 0u8
     }
 }

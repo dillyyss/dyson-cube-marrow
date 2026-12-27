@@ -33,14 +33,18 @@ priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Ne
     if active && lease.value.panel.token == 0u64 { lease.value.panel.token = std.num.max(1u64,marrow.Core.wall_time_ns()) }
     for i in 0u32..16u32 {
         let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v5"),mut buf) else { break }
-        if !active || n > 4154u32 { continue }
-        if n <= 58u32 {
+        if !active || n < 34u32 || n > 4154u32 { continue }
+        let short_patch = (buf[4] & 128u8) != 0u8
+        if !short_patch && n <= 58u32 {
             if receive_panel(mut lease.value.panel,buf[0u64..n.to_u64()]) { lease.value.panel.held_meta = 0u32 }
         } else {
-            if n <= 70u32 || buf[41] != 5u8 || wire.get_u64_le(buf,50u64) != lease.value.panel.token { continue }
-            let meta = marrow.Ui.component_intern_client(buf[58u64..n.to_u64()])
+            let header = if short_patch { 34u64 } else { 58u64 }
+            if n.to_u64() <= header+12u64 || n.to_u64() > header+4096u64 || buf[header-17u64] != 5u8 { continue }
+            if wire.get_u64_le(buf,header-8u64) != lease.value.panel.token { continue }
+            buf[4] = buf[4] & 127u8
+            let meta = marrow.Ui.component_intern_client(buf[header..n.to_u64()])
             if meta == 0u32 || meta == 4294967295u32 { continue }
-            if receive_panel(mut lease.value.panel,buf[0u64..58u64]) { lease.value.panel.held_meta = meta }
+            if receive_panel(mut lease.value.panel,buf[0u64..header]) { lease.value.panel.held_meta = meta }
         }
     }
     if !active { return }

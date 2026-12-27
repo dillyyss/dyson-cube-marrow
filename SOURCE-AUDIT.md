@@ -12,7 +12,7 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | EMRailEjectorControllerBlock | structure, collision | Controller shape and installation. Compare live shape selection. |
 | MultiblockStructureBlock | lifecycle, collision | Split collision, child picking, removal. Check empty shape handling. |
 | RayReceiverControllerBlock | structure, collision | Tall placement and shapes. Check live selection. |
-| EMRailEjectorBlockEntity | rail, tracking, ports, menu | Progress, cargo, bottom extraction and launch rollback. Component overrides and exact drops remain open. |
+| EMRailEjectorBlockEntity | rail, tracking, ports, menu | Progress, cargo, bottom extraction and launch rollback. Machine cargo overrides remain open. Source container scatter uses a separate RNG. |
 | MultiblockStructureBlockEntity | lifecycle, menu, ports | Child forwarding. Break overlay forwarding remains open. |
 | RayReceiverBlockEntity | power, tracking, ports, sound | Sky, rain, migrated FE balances, partial output refunds, tracking and client timing. Custom dimensions and transfer failure handling remain open. |
 | ClientSetup | render, preview, screen | Client hooks. Resource reload and host timing require comparison. |
@@ -30,14 +30,14 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | DCPBlockstateProvider | items, assets | Models and resource registration. Verify live reload. |
 | DCPBlockTagsProvider | data | Check mining tags against 26.4.1 tools. |
 | DCPLangItemProvider | assets, screen | Six language resources. Locale and fallback behavior need comparison. |
-| DCPLootTableDataProvider | data, lifecycle, rail | Controller loot and cargo recovery. Drop scatter differs. |
+| DCPLootTableDataProvider | data, lifecycle, rail | Controller loot and cargo recovery. Container split sizes, offsets and triangular velocity are implemented with a separate random stream. |
 | DCPRecipesProvider | items, data | Six recipes. Verify live recipe book and unlocks. |
 | DysonComponentItem | items, lib | Four default components. See DCPAttachments. |
 | MultiblockStructure | structure, lifecycle | Controller footprints, clearance, rollback and loaded chunks. |
 | ClientSubscribeSphereMessage | menu, persistence | Validated session and sender. Server resolves the ID instead of accepting arbitrary IDs. |
 | DysonSphereSyncMessage | menu | Four-tick refresh and initial snapshot scoped to the viewer. No unrelated sphere or subscriber records. |
 | NumberUtils | screen | Grouping, ratios and suffixes. JVM locale-specific separators remain open. |
-| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. No global client copy of private records. |
+| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. Menu v5 transports verified component patches to the owner. No global client copy of private records. |
 | DysonSphereProgressSavedData | persistence, commands | Indexed UUID and named operator records. Legacy detached records need a new reference to become enumerable. |
 | DysonSphereStructure | lib, power | Counts, generation and consumption. Extreme integer behavior needs further comparison. |
 
@@ -45,6 +45,6 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 
 1. Open a controller and one of its children from two clients. Confirm both show the same charge and energy. Verify a third player using a different machine stays unaffected.
 2. With a partial stack on the cursor, close and immediately reopen. Confirm inventory plus cursor plus machine counts are conserved. Repeat across disconnect and with a full inventory.
-3. Rebind a hotbar key and swap-offhand. Try empty, occupied and incompatible slots. Check that the rail refuses unrelated items and preserves the original slot.
+3. Compare two named or enchanted stacks of the same item before and after a swap and reconnect. Rebind a hotbar key and swap-offhand. Try empty, occupied and incompatible slots. Check that the rail refuses unrelated items and preserves the original slot.
 4. Remove a controller while two viewers are connected. Replace it at the same position. Verify both old screens close and no delayed action applies to the replacement.
 5. Watch sphere values through multiple charging cycles. Inventory actions should update independently of the four-tick sphere cadence.

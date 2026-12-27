@@ -128,12 +128,19 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             wire.put_u32_le(mut p,8u64,wire.get_u32_le(b,20u64))
             wire.put_u32_le(mut p,12u64,c.ejector_buffer)
         }
-        if held[27] == 0u8 && wire.get_u32_le(req,1u64) == menu.session_gen && !sphere_refresh_due() {
+        if wire.get_u32_le(req,1u64) == menu.session_gen && !sphere_refresh_due() {
             p[16] = held[24]
             p[17] = held[25]
             if held[25] == 5u8 { wire.put_u64_le(mut p,18u64,held_hash(held)) }
             wire.put_u64_le(mut p,26u64,token)
-            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v5"),p[0u64..34u64])
+            let end = 34u64
+            if held[27] != 0u8 {
+                let size = read_patch(held,mut p[34u64..4130u64])
+                if size == 0u64 { continue }
+                p[4] = p[4] | 128u8
+                end += size
+            }
+            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v5"),p[0u64..end])
             continue
         }
         if held[25] == 5u8 { wire.put_u64_le(mut p,42u64,held_hash(held)) }
@@ -145,7 +152,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         wire.put_u32_le(mut p,32u64,s.sails*c.per_sail)
         wire.put_u32_le(mut p,36u64,s.consumed)
         let len = 58u64
-        if held[27] == 1u8 {
+        if held[27] != 0u8 {
             let size = read_patch(held,mut p[58u64..4154u64])
             if size == 0u64 { continue }
             len += size
