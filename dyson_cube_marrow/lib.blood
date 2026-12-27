@@ -1,0 +1,163 @@
+namespace dyson_cube_marrow
+
+// Port of DysonSphereStructure, Config, DCPContent and machine callbacks.
+// Copyright (c) 2025 Innovative Online Industries. MIT, see LICENSE.
+pub struct Sphere {
+    pub beams: u32
+    pub sails: u32
+    pub stored: u32
+    pub consumed: u32
+}
+pub struct Rules {
+    pub max_sails: u32
+    pub ratio: u32
+    pub per_sail: u32
+    pub receiver_rate: u32
+    pub receiver_buffer: u32
+    pub ejector_buffer: u32
+    pub ejector_cost: u32
+}
+pub fn defaults() -> Rules {
+    Rules { max_sails: 50000000u32, ratio: 6u32, per_sail: 20u32,
+        receiver_rate: 50000000u32, receiver_buffer: 100000000u32,
+        ejector_buffer: 400000u32, ejector_cost: 40u32 }
+}
+pub fn empty_sphere() -> Sphere {
+    Sphere { beams: 0u32, sails: 0u32, stored: 0u32, consumed: 0u32 }
+}
+pub fn max_beams(c: Rules) -> u32 {
+    ((c.max_sails.to_u64()+c.ratio.to_u64()-1u64)/c.ratio.to_u64()).to_u32()
+}
+pub fn capacity(s: Sphere,c: Rules) -> u32 {
+    std.num.min(c.max_sails.to_u64(),s.beams.to_u64()*c.ratio.to_u64()).to_u32()
+}
+pub fn progress(s: Sphere,c: Rules) -> f64 {
+    s.sails.to_f64()/c.max_sails.to_f64()
+}
+// Called once per server level post-tick. Unused power does not accumulate.
+pub fn generate(s: Sphere,c: Rules) -> Sphere {
+    let out: Sphere = s.clone()
+    out.consumed = 0u32
+    out.stored = out.sails*c.per_sail
+    out
+}
+pub fn extract(s: Sphere,request: u32) -> (Sphere,u32) {
+    let out: Sphere = s.clone()
+    let amount: u32 = std.num.min(request,out.stored)
+    out.stored -= amount
+    out.consumed += amount
+    (out,amount)
+}
+pub fn receive(s: Sphere,c: Rules,buffer: u32,day: bool,rain: bool,sky: bool) -> (Sphere,u32) {
+    if !day || rain || !sky || buffer >= c.receiver_buffer { return (s.clone(),buffer) }
+    let (next,amount) = extract(s,std.num.min(c.receiver_rate,c.receiver_buffer-buffer))
+    (next,buffer+amount)
+}
+pub struct Cargo {
+    pub sails: u32
+    pub beams: u32
+}
+pub fn cargo(id: str) -> Option<Cargo> {
+    if id == "dysoncubeproject:solar_sail" { return .Some(Cargo { sails: 1u32, beams: 0u32 }) }
+    if id == "dysoncubeproject:solar_sail_package" { return .Some(Cargo { sails: 8u32, beams: 0u32 }) }
+    if id == "dysoncubeproject:beam" { return .Some(Cargo { sails: 0u32, beams: 1u32 }) }
+    if id == "dysoncubeproject:beam_package" { return .Some(Cargo { sails: 0u32, beams: 4u32 }) }
+    .None
+}
+pub struct Ejector {
+    pub ramp: u32
+    pub cooldown: u32
+    pub energy: u32
+    pub count: u32
+}
+pub fn can_increase(s: Sphere,c: Rules,e: Ejector,item: Cargo,night: bool,rain: bool,sky: bool,degrees: f32) -> (Ejector,bool) {
+    if e.cooldown > 0u32 || e.count == 0u32 || rain || night || !sky { return (e.clone(),false) }
+    if degrees <= 10.0f32 || degrees >= 350.0f32 || s.sails >= c.max_sails { return (e.clone(),false) }
+    if item.sails > 0u32 && s.sails+item.sails > capacity(s,c) { return (e.clone(),false) }
+    if item.beams > 0u32 && s.beams >= max_beams(c) { return (e.clone(),false) }
+    if e.ramp > 1u32 && e.energy < e.ramp*e.ramp*c.ejector_cost {
+        let reset: Ejector = e.clone()
+        reset.ramp = 1u32
+        return (reset,false)
+    }
+    (e.clone(),true)
+}
+pub fn work(e: Ejector,c: Rules) -> Ejector {
+    let out: Ejector = e.clone()
+    out.energy -= std.num.min(out.energy,out.ramp*out.ramp*c.ejector_cost)
+    out
+}
+// All items in the single input slot share components. Apply capacity after
+// adding beams, then clamp the batch just as the per-item Java loop does.
+pub fn finish(s: Sphere,c: Rules,e: Ejector,item: Cargo) -> (Sphere,Ejector) {
+    let out: Sphere = s.clone()
+    let next: Ejector = e.clone()
+    let used: u32 = std.num.min(next.ramp,next.count)
+    if used > 0u32 {
+        out.beams = std.num.min(max_beams(c),out.beams+used*item.beams)
+        out.sails = std.num.min(capacity(out,c),out.sails+used*item.sails)
+    }
+    next.count -= used
+    next.cooldown = 30u32
+    next.ramp = if used < next.ramp { 1u32 } else { std.num.min(64u32,next.ramp+1u32) }
+    (out,next)
+}
+
+test "default beam ceiling and final partial beam" {
+    let c: Rules = defaults()
+    let s: Sphere = empty_sphere()
+    assert max_beams(c) == 8333334u32
+    s.beams = 8333333u32
+    assert capacity(s,c) == 49999998u32
+    s.beams += 1u32
+    assert capacity(s,c) == 50000000u32
+    s.sails = 25000000u32
+    assert progress(s,c) == 0.5f64
+}
+test "receivers share the per-tick budget and generation resets consumption" {
+    let c: Rules = defaults()
+    let s: Sphere = empty_sphere()
+    s.sails = 3000000u32
+    let (a,first) = receive(generate(s,c),c,0u32,true,false,true)
+    let (b,second) = receive(a,c,0u32,true,false,true)
+    assert first == 50000000u32 && second == 10000000u32
+    assert b.stored == 0u32 && b.consumed == 60000000u32
+    let fresh: Sphere = generate(generate(b,c),c)
+    assert fresh.stored == 60000000u32 && fresh.consumed == 0u32
+    let (d,full) = receive(fresh,c,99999999u32,true,false,true)
+    assert full == 100000000u32 && d.consumed == 1u32
+}
+test "receiver requires daylight clear weather and sky" {
+    let s: Sphere = Sphere { beams: 1u32, sails: 1u32, stored: 20u32, consumed: 0u32 }
+    let (_,a) = receive(s,defaults(),0u32,false,false,true)
+    let (_,b) = receive(s,defaults(),0u32,true,true,true)
+    let (_,d) = receive(s,defaults(),0u32,true,false,false)
+    assert a+b+d == 0u32
+}
+test "ejector rejects noon endpoints and unsupported sail packages" {
+    let c: Rules = defaults()
+    let s: Sphere = empty_sphere()
+    let e: Ejector = Ejector { ramp: 1u32, cooldown: 0u32, energy: 40u32, count: 1u32 }
+    let .Some(item) = cargo("dysoncubeproject:solar_sail_package") else { assert false; return }
+    s.beams = 1u32
+    let (_,a) = can_increase(s,c,e,item,false,false,true,90.0f32)
+    s.beams = 2u32
+    let (_,b) = can_increase(s,c,e,item,false,false,true,10.0f32)
+    let (_,d) = can_increase(s,c,e,item,false,false,true,350.0f32)
+    let (_,f) = can_increase(s,c,e,item,false,false,true,349.0f32)
+    assert !a && !b && !d && f
+}
+test "ramp zero primes without consuming input and shortages reset speed" {
+    let c: Rules = defaults()
+    let .Some(item) = cargo("dysoncubeproject:beam_package") else { assert false; return }
+    let e: Ejector = Ejector { ramp: 0u32, cooldown: 0u32, energy: 159u32, count: 1u32 }
+    let (s,a) = finish(empty_sphere(),c,e,item)
+    assert a.count == 1u32 && a.ramp == 1u32 && a.cooldown == 30u32
+    e.ramp = 2u32
+    let (reset,ok) = can_increase(s,c,e,item,false,false,true,70.0f32)
+    assert !ok && reset.ramp == 1u32
+    e.energy = 160u32
+    let (out,b) = finish(s,c,work(e,c),item)
+    assert out.beams == 4u32 && b.energy == 0u32 && b.ramp == 1u32 && b.count == 0u32
+}
+

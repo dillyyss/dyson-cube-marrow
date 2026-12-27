@@ -1,0 +1,4 @@
+/build/
+*.clot
+**/generated_dispatch.blood
+**/marrow.lock
