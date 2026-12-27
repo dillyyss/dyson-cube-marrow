@@ -117,7 +117,8 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         wire.put_u32_le(mut p,0u64,menu.session_gen)
         p[4] = d[at]
         if m.receiver {
-            wire.put_u32_le(mut p,8u64,wire.get_u32_le(d,at+20u64))
+            let .Some(energy) = balance(d,at) else { continue }
+            wire.put_u32_le(mut p,8u64,energy)
             wire.put_u32_le(mut p,12u64,c.receiver_buffer)
         } else {
             let .Some(b) = read_rail(at,m) else { continue }

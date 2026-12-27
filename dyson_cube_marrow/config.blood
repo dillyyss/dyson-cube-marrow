@@ -31,16 +31,28 @@ priv fn parse_rules(raw: [u8]) -> Option<Rules> {
 }
 pub fn on_world_load() -> bool needs { marrow.Core, marrow.Save, marrow.Files } {
     marrow.state_drop_server<Scene>()
-    if directory_read() is .Some(data) {
+    if directory_read() is .Some(original) {
+        let data = original.clone()
+        let migrated = false
         for i in 0u64..128u64 {
             let at = 8u64+i*40u64
             if data[at] == 0u8 { continue }
             let m = machine_at(data,at)
+            if m.receiver && data[at+1u64] == 0u8 {
+                if balance(data,at) is .Some(amount) {
+                    if save_balance(at,m,amount) {
+                        wire.put_u32_le(mut data,at+20u64,0u32)
+                        data[at+1u64] = 1u8
+                        migrated = true
+                    }
+                }
+            }
             if !catalog_add(0u8,m.hi,m.lo) {
                 marrow.Core.log(marrow.LogLevel.Warn,"Dyson Cube could not index an existing sphere")
                 break
             }
         }
+        if migrated && !marrow.Save.save_blob(DIRECTORY,data) { return false }
     }
     let raw: [u8; 4096] = [0u8; 4096]
     let n: i64 = marrow.Files.read("Config.json",mut raw)

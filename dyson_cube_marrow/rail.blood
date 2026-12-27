@@ -75,9 +75,15 @@ priv fn run_rail(at: u64,m: Machine,c: Rules) needs { marrow.Save, marrow.WorldR
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return }
     let .Some(s) = load_sphere(m.hi,m.lo) else { return }
     let sky: bool = overworld(m.dim) && marrow.WorldRead.sees_sky(m.dim,m.x,m.y+2i32,m.z)
+    let before = b.clone()
     let completed: Option<Sphere> = rail_step(mut b,s,w,sky,c)
     if !marrow.Save.save_blob(rail_key(at),b) { return }
-    if completed is .Some(out) { let _: bool = save_sphere(m.hi,m.lo,out) }
+    if completed is .Some(out) {
+        if !save_sphere(m.hi,m.lo,out) {
+            // Restore the paid progress, energy, cargo and previous launch tick together.
+            let _ = marrow.Save.save_blob(rail_key(at),before)
+        }
+    }
 }
 
 test "filter, dry runs, warmup, cooldown and actual beam launch" {
@@ -151,5 +157,39 @@ test "rejected drop retains cargo and successful retry clears it once" {
         let .Some(done) = read_rail(8u64,m) else { assert false; return }
         assert done[40] == 0u8 && done[41] == 0u8
         assert recover_cargo(8u64,m)
+    }
+}
+
+test "failed sphere update restores launch cargo, charge, energy and timing" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    let w = marrow.world_info_empty()
+    w.day_time = 3000i64
+    w.game_time = 480i64
+    marrow.sim_set_world_info(sim,0i32,w)
+    assert marrow.sim_set_dimension_name(sim,0i32,"minecraft:overworld")
+    let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:9u64,lo:10u64}
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        b[1] = 1u8
+        b[3] = 119u8
+        b[40] = 1u8
+        b[41] = 1u8
+        wire.put_u32_le(mut b,20u64,20000u32)
+        assert marrow.Save.save_blob(rail_key(8u64),b)
+        assert save_sphere(m.hi,m.lo,empty_sphere())
+        let .Some((saved,_)) = catalog_page(0u32) else { assert false; return }
+        assert marrow.Save.save_blob(catalog_key(0u32),[1u8])
+        run_rail(8u64,m,defaults())
+        let .Some(after) = read_rail(8u64,m) else { assert false; return }
+        for i in 0u64..64u64 { assert after[i] == b[i] }
+        assert marrow.Save.save_blob(catalog_key(0u32),saved)
+        run_rail(8u64,m,defaults())
+        let .Some(done) = read_rail(8u64,m) else { assert false; return }
+        assert done[40] == 0u8 && wire.get_u64_le(done,48u64) == 480u64
+        let .Some(s) = load_sphere(m.hi,m.lo) else { assert false; return }
+        assert s.beams == 1u32
     }
 }

@@ -86,7 +86,9 @@ priv fn install_machine(m: Machine,actor: u32,child: u32) -> bool needs { marrow
     if exists && !catalog_add(0u8,m.hi,m.lo) { return false }
     if !exists && !save_sphere(m.hi,m.lo,empty_sphere()) { return false }
     if !m.receiver && !reset_rail(slot,m) { return false }
+    if m.receiver && !save_balance(slot,m,0u32) { return false }
     encode_machine(mut data,slot,m)
+    data[slot+1u64] = if m.receiver { 1u8 } else { 0u8 }
     if !marrow.Save.save_blob(DIRECTORY,data) { return false }
     for i in 0i32..54i32 {
         let (x,y,z) = child_offset(i)
@@ -150,7 +152,7 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
         }
 
         if m.receiver { let _: bool = machine_port(m,marrow.PORT_DOMAIN_ENERGY,c.receiver_buffer.to_i64(),false) }
-        if m.receiver && receiver_tick(mut data,at,m,c) { changed = true }
+        if m.receiver { let _ = receiver_tick(data,at,m,c) }
         if !m.receiver {
             let _: bool = machine_port(m,marrow.PORT_DOMAIN_ITEM,64i64,false)
             let _: bool = machine_port(m,marrow.PORT_DOMAIN_ENERGY,c.ejector_buffer.to_i64(),false)

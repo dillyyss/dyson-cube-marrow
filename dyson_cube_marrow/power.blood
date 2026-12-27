@@ -27,34 +27,68 @@ priv fn output_fe(m: Machine,amount: u32,simulate: bool) -> u32 needs { marrow.W
     if n <= 0i64 || n > amount.to_i64() { return 0u32 }
     n.to_u32()
 }
-priv fn receiver_tick(mut data: [u8],at: u64,m: Machine,c: Rules) -> bool needs { marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
-
-    let offset: u64 = at+20u64
-    let before: u32 = wire.get_u32_le(data,offset)
-
-    let buffer: u32 = before
+// Each receiver owns a balance independently of the machine directory.
+// Slot, location and sphere identity guard against stale or mismatched records.
+priv fn receiver_key(at: u64) -> u64 { 0x4443505245435600u64+at }
+priv fn save_balance(at: u64,m: Machine,amount: u32) -> bool needs { marrow.Save } {
+    if !m.receiver || amount > 2147483647u32 { return false }
+    let b: [u8; 48] = [0u8; 48]
+    encode_machine(mut b,0u64,m)
+    wire.put_u32_le(mut b,20u64,amount)
+    wire.put_u64_le(mut b,40u64,receiver_key(at))
+    marrow.Save.save_blob(receiver_key(at),b)
+}
+priv fn balance(data: [u8],at: u64) -> Option<u32> needs { marrow.Save } {
+    if data[at] != 2u8 { return .None }
+    let b: [u8; 48] = [0u8; 48]
+    let n = marrow.Save.load_blob(receiver_key(at),mut b)
+    if n == -1i64 && data[at+1u64] == 0u8 {
+        let legacy = wire.get_u32_le(data,at+20u64)
+        if legacy <= 2147483647u32 { return .Some(legacy) }
+    }
+    if n != 48i64 || wire.get_u64_le(b,40u64) != receiver_key(at) || b[0] != 2u8 { return .None }
+    let m = machine_at(data,at)
+    let v = machine_at(b,0u64)
+    if m.dim != v.dim || m.x != v.x || m.y != v.y || m.z != v.z || m.hi != v.hi || m.lo != v.lo { return .None }
+    let amount = wire.get_u32_le(b,20u64)
+    if amount > 2147483647u32 { return .None }
+    .Some(amount)
+}
+priv fn refund_balance(data: [u8],at: u64,offer: u32,sent: u32) -> bool needs { marrow.Save } {
+    if sent > offer { return false }
+    if sent == offer { return true }
+    let .Some(remaining) = balance(data,at) else { return false }
+    let refund = offer-sent
+    if refund > 2147483647u32-remaining { return false }
+    save_balance(at,machine_at(data,at),remaining+refund)
+}
+priv fn receiver_tick(data: [u8],at: u64,m: Machine,c: Rules) -> bool needs { marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    let .Some(before) = balance(data,at) else { return false }
+    let buffer = before
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return false }
     if before < c.receiver_buffer && overworld(m.dim) && daylight(w) && w.rain <= 0.2f32 && marrow.WorldRead.sees_sky(m.dim,m.x,m.y+4i32,m.z) {
-        let .Some(s) = load_sphere(m.hi,m.lo) else { return false }
-        let (next,total) = receive(s,c,before,true,false,true)
-        if total > before && save_sphere(m.hi,m.lo,next) { buffer = total }
-    }
-    let offer: u32 = output_fe(m,std.num.min(buffer,c.receiver_rate),true)
-    if offer > 0u32 {
-        // Reserve before committing an external transfer. Never retry a paid
-        // amount from a stale save if the final write fails.
-        wire.put_u32_le(mut data,offset,buffer-offer)
-        if !marrow.Save.save_blob(DIRECTORY,data) {
-            wire.put_u32_le(mut data,offset,buffer)
-            return buffer != before
+        if load_sphere(m.hi,m.lo) is .Some(s) {
+            let (next,total) = receive(s,c,before,true,false,true)
+            if total > before && save_sphere(m.hi,m.lo,next) {
+                if !save_balance(at,m,total) {
+                    let _ = save_sphere(m.hi,m.lo,s)
+                    return false
+                }
+                buffer = total
+            }
         }
-        let sent: u32 = output_fe(m,offer,false)
-        wire.put_u32_le(mut data,offset,buffer-sent)
-        return sent != offer
     }
-    wire.put_u32_le(mut data,offset,buffer)
-    buffer != before
+    let offer = output_fe(m,std.num.min(buffer,c.receiver_rate),true)
+    if offer == 0u32 { return buffer != before }
+    // Simulation may invoke another port. Reserve only against the latest funds.
+    let .Some(available) = balance(data,at) else { return false }
+    let reserved = std.num.min(available,offer)
+    if reserved == 0u32 || !save_balance(at,m,available-reserved) { return false }
+    let sent = output_fe(m,reserved,false)
+    if !refund_balance(data,at,reserved,sent) { return false }
+    sent > 0u32 || buffer != before
 }
+
 test "vanilla solar curve wraps at noon and separates day from midnight" {
     let w: marrow.WorldInfo = marrow.world_info_empty()
     w.day_time = 6000i64
@@ -83,18 +117,86 @@ test "shared generation, limited energy sink and persisted remainder" {
         let .Some(d) = directory_read() else { assert false; return }
         encode_machine(mut d,8u64,a)
         encode_machine(mut d,48u64,b)
+        assert marrow.Save.save_blob(DIRECTORY,d)
         assert save_sphere(a.hi,a.lo,Sphere { beams: 1u32,sails: 5u32,stored: 0u32,consumed: 0u32 })
         generate_index(defaults())
         assert overworld(0i32)
         assert marrow.WorldWrite.port_register(0i32,4i32,59i32,4i32,1u8,marrow.PORT_DOMAIN_ENERGY,marrow.PORT_ACCESS_BOTH,37i64)
-        let _: bool = receiver_tick(mut d,8u64,a,defaults())
-        assert wire.get_u32_le(d,28u64) == 63u32
+        let _: bool = receiver_tick(d,8u64,a,defaults())
+        assert balance(d,8u64) == .Some(63u32)
         let .Some(saved) = directory_read() else { assert false; return }
-        assert wire.get_u32_le(saved,28u64) == 63u32
-        assert !receiver_tick(mut d,48u64,b,defaults())
-        assert wire.get_u32_le(d,68u64) == 0u32
+        assert balance(saved,8u64) == .Some(63u32)
+        assert !receiver_tick(d,48u64,b,defaults())
+        assert balance(d,48u64) == .Some(0u32)
         generate_index(defaults())
-        assert receiver_tick(mut d,48u64,b,defaults())
-        assert wire.get_u32_le(d,68u64) == 100u32
+        assert receiver_tick(d,48u64,b,defaults())
+        assert balance(d,48u64) == .Some(100u32)
+    }
+}
+
+test "partial neighbor acceptance and nested extraction conserve FE across stale directory flushes" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:7u64,lo:8u64}
+    let r = marrow.port_io_request_empty()
+    r.domain = marrow.PORT_DOMAIN_ENERGY
+    r.op = marrow.PORT_IO_OP_EXTRACT
+    r.amount = 15i64
+    r.simulate = false
+    marrow.sim_set_port_io_request(sim,.Some(r))
+    provide { marrow.SimHost(sim) } {
+        let .Some(d) = directory_read() else { assert false; return }
+        encode_machine(mut d,8u64,m)
+        wire.put_u32_le(mut d,28u64,100u32)
+        assert balance(d,8u64) == .Some(100u32)
+        // Reserve 60. A second consumer takes 15 before the neighbor accepts only 32.
+        assert save_balance(8u64,m,40u32)
+        assert receiver_io(d,8u64,r)
+        assert balance(d,8u64) == .Some(25u32)
+        assert refund_balance(d,8u64,60u32,32u32)
+        assert marrow.Save.save_blob(DIRECTORY,d)
+        let .Some(saved) = directory_read() else { assert false; return }
+        let .Some(left) = balance(saved,8u64) else { assert false; return }
+        assert left+15u32+32u32 == 100u32
+        assert !refund_balance(saved,8u64,30u32,31u32)
+        assert balance(saved,8u64) == .Some(53u32)
+    }
+}
+test "receiver identity, replacement, malformed balance and missing modern record fail closed" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        let .Some(d) = directory_read() else { assert false; return }
+        let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:7u64,lo:8u64}
+        encode_machine(mut d,8u64,m)
+        d[9] = 1u8
+        assert balance(d,8u64).is_none()
+        assert save_balance(8u64,m,123u32)
+        m.lo = 19u64
+        encode_machine(mut d,8u64,m)
+        assert balance(d,8u64).is_none()
+        assert save_balance(8u64,m,0u32)
+        assert balance(d,8u64) == .Some(0u32)
+        assert marrow.Save.save_blob(receiver_key(8u64),[1u8])
+        assert balance(d,8u64).is_none()
+    }
+}
+
+test "legacy receiver migration is idempotent and cannot restore already withdrawn energy" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        let .Some(d) = directory_read() else { assert false; return }
+        let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:1u64,lo:2u64}
+        encode_machine(mut d,8u64,m)
+        wire.put_u32_le(mut d,28u64,97u32)
+        assert marrow.Save.save_blob(DIRECTORY,d)
+        assert on_world_load()
+        let .Some(after) = directory_read() else { assert false; return }
+        assert after[9] == 1u8 && wire.get_u32_le(after,28u64) == 0u32
+        assert balance(after,8u64) == .Some(97u32)
+        assert save_balance(8u64,m,19u32)
+        assert on_world_load()
+        assert balance(after,8u64) == .Some(19u32)
     }
 }

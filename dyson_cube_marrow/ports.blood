@@ -42,7 +42,7 @@ pub fn on_port_io() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldW
         } else if m.receiver || r.y != m.y+1i32 || r.domain != marrow.PORT_DOMAIN_ENERGY || r.face != prim.FACE_NONE { continue }
         if m.receiver {
             if r.domain != marrow.PORT_DOMAIN_ENERGY || target_machine(data,m.dim,m.x,m.y,m.z) is .None { return false }
-            return receiver_io(mut data,at,r)
+            return receiver_io(data,at,r)
         }
         if !footprint_loaded(m) { return false }
         let .Some(child) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return false }
@@ -119,9 +119,10 @@ test "server port request, saved progress, roof interruption and controller remo
     }
 }
 
-priv fn receiver_io(mut d: [u8],at: u64,r: marrow.PortIoRequest) -> bool needs { marrow.WorldWrite, marrow.Save } {
+priv fn receiver_io(d: [u8],at: u64,r: marrow.PortIoRequest) -> bool needs { marrow.WorldWrite, marrow.Save } {
     let fe: u64 = content.CanonicalKey.energy("marrow","fe").id_hash
-    let energy: i64 = wire.get_u32_le(d,at+20u64).to_i64()
+    let .Some(stored) = balance(d,at) else { return false }
+    let energy = stored.to_i64()
     if r.op == marrow.PORT_IO_OP_QUERY {
         let page: [marrow.PortSlotView; 1] = [marrow.PortSlotView { resource_hash: if energy > 0i64 { fe } else { 0u64 },amount:energy,capacity:server_rules().receiver_buffer.to_i64(),meta_id:0u32,flags:0u32 }]
         if r.slot_start != 0u32 || r.amount <= 0i64 { return marrow.port_io_reply_slots(1u32,page[0u64..0u64]) }
@@ -131,8 +132,8 @@ priv fn receiver_io(mut d: [u8],at: u64,r: marrow.PortIoRequest) -> bool needs {
         (r.slot_start != 0u32 && r.slot_start != marrow.PORT_IO_SLOT_ANY) { return marrow.port_io_reply_amount(0i64) }
     let n = std.num.min(energy,r.amount)
     if !r.simulate && n > 0i64 {
-        wire.put_u32_le(mut d,at+20u64,(energy-n).to_u32())
-        if !marrow.Save.save_blob(DIRECTORY,d) { return marrow.port_io_reply_amount(0i64) }
+
+        if !save_balance(at,machine_at(d,at),(energy-n).to_u32()) { return marrow.port_io_reply_amount(0i64) }
     }
     marrow.port_io_reply_amount(n)
 }
@@ -153,7 +154,7 @@ test "receiver extraction simulates first and persists only committed FE" {
         encode_machine(mut d,8u64,m)
         wire.put_u32_le(mut d,28u64,100u32)
         assert marrow.Save.save_blob(DIRECTORY,d)
-        assert receiver_io(mut d,8u64,r)
+        assert receiver_io(d,8u64,r)
         assert wire.get_u32_le(d,28u64) == 100u32
     }
     let .Some(dry) = marrow.sim_take_port_io_reply(sim) else { assert false; return }
@@ -162,8 +163,8 @@ test "receiver extraction simulates first and persists only committed FE" {
     marrow.sim_set_port_io_request(sim,.Some(r))
     provide { marrow.SimHost(sim) } {
         let .Some(d) = directory_read() else { assert false; return }
-        assert receiver_io(mut d,8u64,r)
+        assert receiver_io(d,8u64,r)
         let .Some(after) = directory_read() else { assert false; return }
-        assert wire.get_u32_le(after,28u64) == 35u32
+        assert balance(after,8u64) == .Some(35u32)
     }
 }
