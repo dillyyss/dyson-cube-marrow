@@ -72,11 +72,13 @@ priv fn menu_request_valid(menu: marrow.PlayerOpenMenu,op: u8,gen: u32) -> bool 
         (op == 0u8 || gen == menu.session_gen)
 }
 priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.WorldRead, marrow.WorldWrite } {
-    let req: [u8; 14] = [0u8; 14]
+    let req: [u8; 22] = [0u8; 22]
     let seen: [u32; 32] = [0u32; 32]
     for i in 0u64..32u64 {
-        let .Some((sender,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_request_v2"),mut req) else { break }
-        if n == 0u32 || n != (if extended_action(req[0]) { 13u32 } else { 5u32 }) || sender == 0u32 { continue }
+        let .Some((sender,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_request_v3"),mut req) else { break }
+        if n == 0u32 || n != (if extended_action(req[0]) { 21u32 } else { 13u32 }) || sender == 0u32 { continue }
+        let token = wire.get_u64_le(req,n.to_u64()-8u64)
+        if token == 0u64 { continue }
         let duplicate: bool = false
         for j in 0u64..i { if seen[j] == sender { duplicate = true; break } }
         if duplicate { continue }
@@ -108,7 +110,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         else if req[0] >= 40u8 { let _ = cursor_click(sender,m,at,menu.session_gen,req[0],cursor) }
         else if req[0] >= 3u8 && cursor[24] == 0u8 { let _ = quick_move(sender,at,m,req[0]) }
         let c: Rules = server_rules()
-        let p: [u8; 42] = [0u8; 42]
+        let p: [u8; 50] = [0u8; 50]
         let .Some(held) = held_read(hi,lo) else { continue }
         p[40] = held[24]
         p[41] = held[25]
@@ -125,13 +127,21 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             wire.put_u32_le(mut p,8u64,wire.get_u32_le(b,20u64))
             wire.put_u32_le(mut p,12u64,c.ejector_buffer)
         }
+        if wire.get_u32_le(req,1u64) == menu.session_gen && !sphere_refresh_due() {
+            p[16] = held[24]
+            p[17] = held[25]
+            wire.put_u64_le(mut p,18u64,token)
+            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v3"),p[0u64..26u64])
+            continue
+        }
+        wire.put_u64_le(mut p,42u64,token)
         wire.put_u32_le(mut p,16u64,s.beams)
         wire.put_u32_le(mut p,20u64,s.sails)
         wire.put_u32_le(mut p,24u64,capacity(s,c))
         wire.put_u32_le(mut p,28u64,c.max_sails)
         wire.put_u32_le(mut p,32u64,s.sails*c.per_sail)
         wire.put_u32_le(mut p,36u64,s.consumed)
-        let _: bool = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v2"),p)
+        let _: bool = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v3"),p)
     }
 }
 priv fn unsubscribe(hi: u64,lo: u64) -> bool needs { marrow.Save } {
@@ -181,25 +191,45 @@ test "structure activation resolves the owned controller and server checks reach
     }
     let session = marrow.PlayerOpenMenu { owner_mod_hash:prim.id_hash_full("dyson-cube-marrow"),screen_id:MACHINE_SCREEN,is_vanilla_container:false,has_pos:true,dim:0i32,x:4i32,y:60i32,z:4i32,session_gen:27u32 }
     assert marrow.sim_set_player_open_menu(sim,1u32,.Some(session))
-    let channel = prim.id_hash_full("dysoncubeproject:menu_request_v2")
-    marrow.sim_push_packet(sim,channel,1u32,[1u8,26u8,0u8,0u8,0u8])
+    let channel = prim.id_hash_full("dysoncubeproject:menu_request_v3")
+    marrow.sim_push_packet(sim,channel,1u32,[1u8,26u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
         let _ = on_server_tick()
         let .Some((a,b)) = subscription(7u64,8u64) else { assert false; return }
         assert a == 7u64 && b == 8u64
     }
-    marrow.sim_push_packet(sim,channel,1u32,[1u8,27u8,0u8,0u8,0u8])
+    let time = marrow.world_info_empty()
+    time.game_time = 4i64
+    marrow.sim_set_world_info(sim,0i32,time)
+    assert marrow.sim_set_dimension_name(sim,0i32,"minecraft:overworld")
+    marrow.sim_push_packet(sim,channel,1u32,[1u8,27u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
         let _ = on_server_tick()
         let .Some((a,b)) = subscription(7u64,8u64) else { assert false; return }
         assert a == 2u64 && b == 3u64
     }
-    marrow.sim_push_packet(sim,channel,1u32,[2u8,27u8,0u8,0u8,0u8])
+    time.game_time = 5i64
+    marrow.sim_set_world_info(sim,0i32,time)
+    marrow.sim_push_packet(sim,channel,1u32,[2u8,27u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
         let _ = on_server_tick()
         let .Some((a,b)) = subscription(7u64,8u64) else { assert false; return }
         assert a == 7u64 && b == 8u64
     }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        let panel = blank_panel()
+        panel.token = 1u64
+        let replies = 0u32
+        for i in 0u64..st.sent.len() {
+            if st.sent[i].channel != prim.id_hash_full("dysoncubeproject:menu_v3") { continue }
+            let bytes = st.sent[i].payload.view_of()
+            if replies == 0u32 { assert bytes.len() == 50u64 } else { assert bytes.len() == 26u64 }
+            assert receive_panel(mut panel,bytes)
+            assert wire.get_u32_le(panel.packet,0u64) == 27u32
+            replies += 1u32
+        }
+        assert replies == 2u32
+    })
     marrow.sim_set_player_may_interact(sim,1u32,0i32,4i32,60i32,3i32,false)
     provide { marrow.SimHost(sim) } { assert !on_block_interact() }
     marrow.sim_set_player_may_interact(sim,1u32,0i32,4i32,60i32,3i32,true)
@@ -262,4 +292,15 @@ test "teardown closes only matching viewers and a later tick returns the saved c
         let stack = marrow.WorldRead.player_slot_get(1u32,0u16)
         assert stack.amount == 7i64 && stack.key.bits == prim.id_hash_full(rail_id(2u8))
     }
+}
+
+priv fn sphere_refresh_due() -> bool needs { marrow.WorldRead } {
+    let dims: [i32; 256] = [0i32; 256]
+    let n = std.num.min(256u32,marrow.WorldRead.dimension_list(mut dims))
+    for i in 0u64..n.to_u64() {
+        if !overworld(dims[i]) { continue }
+        let .Some(w) = marrow.WorldRead.world_info(dims[i]) else { return true }
+        return w.game_time%4i64 == 0i64
+    }
+    true
 }

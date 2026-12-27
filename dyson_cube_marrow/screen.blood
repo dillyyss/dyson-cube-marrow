@@ -1,6 +1,7 @@
 namespace dyson_cube_marrow
 
 priv struct Panel {
+    pub token: u64
     pub packet: [u8; 42]
     pub last_slot: u8
     pub last_ns: u64
@@ -12,7 +13,7 @@ priv struct Panel {
     pub age: u32
 }
 priv fn blank_panel() -> Panel {
-    Panel { packet:[0u8; 42],last_slot:255u8,last_ns:0u64,drag:0u64,dragging_right:false,down:true,swap_target:0u8,pending:0u8,age:0u32 }
+    Panel { token:0u64,packet:[0u8; 42],last_slot:255u8,last_ns:0u64,drag:0u64,dragging_right:false,down:true,swap_target:0u8,pending:0u8,age:0u32 }
 }
 priv fn valid_panel(p: [u8]) -> bool {
     if p.len() != 42u64 || wire.get_u32_le(p,0u64) == 0u32 || wire.get_u32_le(p,12u64) == 0u32 || wire.get_u32_le(p,28u64) == 0u32 { return false }
@@ -24,24 +25,23 @@ priv fn poll_panel() needs { marrow.Core, marrow.Ui, marrow.Net } {
     let active: bool = marrow.Ui.gui_screen_id() == MACHINE_SCREEN.to_u32()
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
-    let buf: [u8; 43] = [0u8; 43]
+    let buf: [u8; 51] = [0u8; 51]
     if !active { lease.value.panel = blank_panel() }
+    if active && lease.value.panel.token == 0u64 { lease.value.panel.token = std.num.max(1u64,marrow.Core.wall_time_ns()) }
     for i in 0u32..16u32 {
-        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v2"),mut buf) else { break }
-        if !active || n != 42u32 || !valid_panel(buf[0u64..42u64]) { continue }
-        if wire.get_u32_le(lease.value.panel.packet,0u64) != wire.get_u32_le(buf,0u64) { lease.value.panel.last_slot = 255u8; lease.value.panel.pending = 0u8; lease.value.panel.drag = 0u64 }
-        for j in 0u64..42u64 { lease.value.panel.packet[j] = buf[j] }
-        lease.value.panel.age = 0u32
+        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v3"),mut buf) else { break }
+        if active && n <= 50u32 { let _ = receive_panel(mut lease.value.panel,buf[0u64..n.to_u64()]) }
     }
     if !active { return }
     lease.value.panel.age += 1u32
     if lease.value.panel.age > 40u32 { lease.value.panel = blank_panel() }
-    let req: [u8; 13] = [0u8; 13]
+    let req: [u8; 21] = [0u8; 21]
     req[0] = lease.value.panel.pending
     wire.put_u32_le(mut req,1u64,wire.get_u32_le(lease.value.panel.packet,0u64))
     let n: u64 = if extended_action(req[0]) { 13u64 } else { 5u64 }
     wire.put_u64_le(mut req,5u64,if lease.value.panel.pending >= 153u8 { lease.value.panel.swap_target.to_u64() } else { lease.value.panel.drag })
-    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v2"),req[0u64..n]) {
+    wire.put_u64_le(mut req,n,lease.value.panel.token)
+    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v3"),req[0u64..n+8u64]) {
         lease.value.panel.pending = 0u8
         if n == 13u64 { lease.value.panel.drag = 0u64 }
     }
@@ -266,4 +266,57 @@ test "item hover excludes slot gaps and carried items" {
     assert !slot_hover(24.0f32,43.0f32,8.0f32,43.0f32,0u8)
     assert !slot_hover(8.0f32,59.0f32,8.0f32,43.0f32,0u8)
     assert !slot_hover(9.0f32,44.0f32,8.0f32,43.0f32,1u8)
+}
+
+// The echo token disambiguates separate GUI opens. Authorization always uses
+// the server-owned menu, generation, player and world checks.
+priv fn receive_panel(mut panel: Panel,buf: [u8]) -> bool {
+    if buf.len() != 26u64 && buf.len() != 50u64 { return false }
+    if panel.token == 0u64 || wire.get_u64_le(buf,buf.len()-8u64) != panel.token { return false }
+    let gen = wire.get_u32_le(buf,0u64)
+    let old = wire.get_u32_le(panel.packet,0u64)
+    let next = panel.packet.clone()
+    if buf.len() == 26u64 {
+        if old != gen || panel.packet[4] != buf[4] { return false }
+        for i in 0u64..16u64 { next[i] = buf[i] }
+        next[40] = buf[16]
+        next[41] = buf[17]
+    } else {
+        for i in 0u64..42u64 { next[i] = buf[i] }
+    }
+    if !valid_panel(next) { return false }
+    if old != gen {
+        panel.last_slot = 255u8
+        panel.pending = 0u8
+        panel.drag = 0u64
+    }
+    panel.packet = next
+    panel.age = 0u32
+    true
+}
+
+test "menu snapshots reject previous opens and compact updates preserve sphere values" {
+    let panel = blank_panel()
+    panel.token = 77u64
+    let p: [u8; 50] = [0u8; 50]
+    p[0] = 3u8
+    p[4] = 1u8
+    p[12] = 10u8
+    p[16] = 9u8
+    p[28] = 64u8
+    p[42] = 76u8
+    assert !receive_panel(mut panel,p)
+    p[42] = 77u8
+    assert receive_panel(mut panel,p)
+    p[16] = 2u8
+    p[17] = 1u8
+    p[18] = 77u8
+    p[0] = 2u8
+    assert !receive_panel(mut panel,p[0u64..26u64])
+    p[0] = 3u8
+    assert receive_panel(mut panel,p[0u64..26u64])
+    assert panel.packet[16] == 9u8 && panel.packet[40] == 2u8
+    p[16] = 65u8
+    assert !receive_panel(mut panel,p[0u64..26u64])
+    assert panel.packet[40] == 2u8
 }
