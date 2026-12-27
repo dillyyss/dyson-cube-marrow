@@ -91,13 +91,13 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         if !may_open(sender,m) { let _: bool = marrow.WorldWrite.close_screen(sender); continue }
         let .Some((hi,lo)) = marrow.WorldRead.player_uuid(sender) else { continue }
         let .Some(s) = load_sphere(m.hi,m.lo) else { continue }
-        if req[0] == 1u8 && !store_subscription(hi,lo,m.hi,m.lo) { continue }
-        if req[0] == 2u8 && !unsubscribe(hi,lo) { continue }
         let .Some(cursor) = held_read(hi,lo) else { continue }
         if cursor[24] > 0u8 && wire.get_u32_le(cursor,28u64) != menu.session_gen {
             let _ = return_cursor(sender,cursor)
             continue
         }
+        if req[0] == 1u8 && !store_subscription(hi,lo,m.hi,m.lo) { continue }
+        if req[0] == 2u8 && !unsubscribe(hi,lo) { continue }
         if req[0] >= 116u8 { collect_matching(sender,m,at,menu.session_gen,cursor,req[0]-116u8) }
         else if req[0] >= 114u8 { drag_slots(sender,m,at,menu.session_gen,cursor,wire.get_u64_le(req,5u64),req[0] == 115u8) }
         else if req[0] >= 40u8 { let _ = cursor_click(sender,m,at,menu.session_gen,req[0],cursor) }
@@ -179,19 +179,19 @@ test "structure activation resolves the owned controller and server checks reach
     let channel = prim.id_hash_full("dysoncubeproject:menu_request_v2")
     marrow.sim_push_packet(sim,channel,1u32,[1u8,26u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
-        menu_server()
+        let _ = on_server_tick()
         let .Some((a,b)) = subscription(7u64,8u64) else { assert false; return }
         assert a == 7u64 && b == 8u64
     }
     marrow.sim_push_packet(sim,channel,1u32,[1u8,27u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
-        menu_server()
+        let _ = on_server_tick()
         let .Some((a,b)) = subscription(7u64,8u64) else { assert false; return }
         assert a == 2u64 && b == 3u64
     }
     marrow.sim_push_packet(sim,channel,1u32,[2u8,27u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
-        menu_server()
+        let _ = on_server_tick()
         let .Some((a,b)) = subscription(7u64,8u64) else { assert false; return }
         assert a == 7u64 && b == 8u64
     }
@@ -200,4 +200,61 @@ test "structure activation resolves the owned controller and server checks reach
     marrow.sim_set_player_may_interact(sim,1u32,0i32,4i32,60i32,3i32,true)
     marrow.sim_set_entity_attr_base(sim,player,prim.id_hash_full("minecraft:block_interaction_range"),1.0f64)
     provide { marrow.SimHost(sim) } { assert !on_block_interact() }
+}
+
+// A replacement controller at the same position must never inherit an open menu.
+priv fn close_viewers(m: Machine) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let players: [u32; 1024] = [0u32; 1024]
+    let n = marrow.WorldRead.player_list(mut players)
+    let ok = n <= 1024u32
+    for i in 0u64..std.num.min(n,1024u32).to_u64() {
+        let id = players[i]
+        if id == 0u32 { continue }
+        let .Some(v) = marrow.WorldRead.player_open_menu(id) else { continue }
+        if !menu_request_valid(v,0u8,0u32) || v.dim != m.dim || v.x != m.x || v.y != m.y || v.z != m.z { continue }
+        if !marrow.WorldWrite.close_screen(id) { ok = false }
+    }
+    ok
+}
+
+test "teardown closes only matching viewers and a later tick returns the saved cursor once" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_mod_slot_id(sim,1u16,"dyson-cube-marrow")
+    marrow.sim_set_active_mod_slot(sim,1u16)
+    for i in 1u32..4u32 {
+        let _ = marrow.sim_add_player(sim,i,0i32,marrow.Vec3d { x:4.5f64,y:59.0f64,z:1.5f64 })
+        let v = marrow.player_vitals_empty()
+        v.game_mode = marrow.GAME_MODE_SURVIVAL
+        marrow.sim_set_player_vitals(sim,i,.Some(v))
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.players[0u64].uuid_hi = 77u64
+        st.players[0u64].uuid_lo = 88u64
+    })
+    let m = Machine { dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:2u64,lo:3u64 }
+    provide { marrow.SimHost(sim) } {
+        assert marrow.WorldWrite.open_screen(1u32,MACHINE_SCREEN,0i32,4i32,60i32,4i32)
+        assert marrow.WorldWrite.open_screen(2u32,MACHINE_SCREEN,0i32,4i32,60i32,4i32)
+        assert marrow.WorldWrite.open_screen(3u32,MACHINE_SCREEN,0i32,14i32,60i32,4i32)
+        let .Some(session) = marrow.WorldRead.player_open_menu(1u32) else { assert false; return }
+        let .Some(b) = held_read(77u64,88u64) else { assert false; return }
+        b[24] = 7u8
+        b[25] = 2u8
+        wire.put_u32_le(mut b,28u64,session.session_gen)
+        assert held_write(b)
+        let _ = on_server_tick()
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(1u32,0u16))
+        assert close_viewers(m)
+        assert marrow.WorldRead.player_open_menu(1u32) is .None
+        assert marrow.WorldRead.player_open_menu(2u32) is .None
+        assert marrow.WorldRead.player_open_menu(3u32) is .Some(_)
+        assert marrow.WorldWrite.open_screen(1u32,MACHINE_SCREEN,0i32,4i32,60i32,4i32)
+        let _ = on_server_tick()
+        let _ = on_server_tick()
+        let .Some(after) = held_read(77u64,88u64) else { assert false; return }
+        assert after[24] == 0u8
+        let stack = marrow.WorldRead.player_slot_get(1u32,0u16)
+        assert stack.amount == 7i64 && stack.key.bits == prim.id_hash_full(rail_id(2u8))
+    }
 }

@@ -111,6 +111,9 @@ priv fn bind_placement(ev: marrow.EventContext,receiver: bool) -> bool needs { m
 // Reconcile only after the host has committed a controller removal. A vetoed
 // break leaves the original controller intact and must leave its children too.
 pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    // Run even when no machine remains, so detached cursors can be recovered.
+    return_closed()
+    menu_server()
     let .Some(data) = directory_read() else { return 0u64 }
     let .Some(child) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return 0u64 }
     if child == 0u32 || child == marrow.BLOCK_UNLOADED { return 0u64 }
@@ -137,6 +140,7 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
         }
         if state != expected || !intact {
             close_ports(m)
+            if !close_viewers(m) { continue }
             if !m.receiver {
                 if !recover_cargo(at,m) { continue }
             }
