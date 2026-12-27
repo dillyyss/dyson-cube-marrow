@@ -38,7 +38,7 @@ pub fn subscription(hi: u64,lo: u64) -> Option<(u64,u64)> needs { marrow.Save } 
     if !exists { return .Some((hi,lo)) }
     let owner: u64 = wire.get_u64_le(b,24u64)
     let low: u64 = wire.get_u64_le(b,32u64)
-    if owner == 0u64 && low == 0u64 { return .None }
+    if owner == 0u64 && low == 0u64 { return .Some((hi,lo)) }
     .Some((owner,low))
 }
 // Only call after validating the machine and the interacting server player.

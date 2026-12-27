@@ -20,6 +20,12 @@ pub fn register_content(mut builder: content.ContentPackBuilder) {
     }
     content.ContentPackBuilder.add_creative_tab(mut builder,ns,"main","itemGroup.dyson_cube_project",tab)
     register_machines(mut builder)
+    let sound: content.SoundDef = content.SoundDef {
+        id_hash: 0u64, name_off: 0u32, name_len: 0u32, subtitle_off: 0u32, subtitle_len: 0u32,
+        volume: 1.0f32, pitch: 1.0f32, range: 16.0f32, flags: 0u32
+    }
+    content.ContentPackBuilder.add_sound(mut builder,ns,"ray","dysoncubeproject.subtitle.ray",sound)
+    content.ContentPackBuilder.add_sound(mut builder,ns,"railgun","dysoncubeproject.subtitle.railgun",sound)
     let ids: [str; 4] = ["solar_sail","solar_sail_package","beam","beam_package"]
     for i in 0u64..4u64 {
         content.ContentPackBuilder.add_item_in_tab(mut builder,ns,ids[i],component_item(),ns,"main")

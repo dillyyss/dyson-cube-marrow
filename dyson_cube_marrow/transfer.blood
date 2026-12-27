@@ -1,0 +1,84 @@
+namespace dyson_cube_marrow
+
+// Titanium BasicContainer.quickMoveStack traverses the player slots in
+// reverse menu order. Merge first, then use an empty slot.
+priv fn reverse_slot(i: u16) -> u16 {
+    if i < 9u16 { 8u16-i } else { 44u16-i }
+}
+priv fn write_pair(sender: u32,slot: u16,stack: marrow.StackHandle,at: u64,old: [u8],updated: [u8]) -> bool needs { marrow.Save, marrow.WorldWrite } {
+    if !marrow.Save.save_blob(rail_key(at),updated) { return false }
+    if marrow.WorldWrite.set_player_slot(sender,slot,stack) { return true }
+    let _: bool = marrow.Save.save_blob(rail_key(at),old)
+    false
+}
+priv fn quick_move(sender: u32,at: u64,m: Machine,op: u8) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
+    if m.receiver || op < 3u8 || op > 39u8 { return false }
+    let .Some(v) = marrow.WorldRead.player_vitals(sender) else { return false }
+    if v.game_mode == marrow.GAME_MODE_SPECTATOR { return false }
+    let .Some(b) = read_rail(at,m) else { return false }
+    if op >= 4u8 {
+        let slot: u16 = (op-4u8).to_u16()
+        let stack = marrow.WorldRead.player_slot_get(sender,slot)
+        if marrow.stack_handle_is_empty(stack) || stack.aux_val != 0u64 || stack.amount > 64i64 { return false }
+        let req = marrow.port_io_request_empty()
+        req.op = marrow.PORT_IO_OP_INSERT
+        req.resource_hash = stack.key.bits
+        req.amount = stack.amount
+        let next = b.clone()
+        let moved = rail_io(mut next,req,server_rules())
+        if moved <= 0i64 { return false }
+        stack.amount -= moved
+        if stack.amount == 0i64 { stack = marrow.stack_handle_empty() }
+        return write_pair(sender,slot,stack,at,b,next)
+    }
+    if b[40] == 0u8 { return false }
+    let hash = prim.id_hash_full(rail_id(b[41]))
+    let moved: bool = false
+    for pass in 0u32..2u32 {
+        for i in 0u16..36u16 {
+            let slot = reverse_slot(i)
+            let stack = marrow.WorldRead.player_slot_get(sender,slot)
+            if pass == 0u32 {
+                if stack.key.bits != hash || stack.aux_val != 0u64 || stack.amount <= 0i64 || stack.amount >= 64i64 { continue }
+            } else {
+                if !marrow.stack_handle_is_empty(stack) { continue }
+                stack = marrow.StackHandle {key:resource.key_from_bits(hash),amount:0i64,aux_val:0u64}
+            }
+            let take = std.num.min(64i64-stack.amount,b[40].to_i64())
+            let next = b.clone()
+            next[40] -= take.to_u8()
+            if next[40] == 0u8 { next[41] = 0u8 }
+            stack.amount += take
+            if !write_pair(sender,slot,stack,at,b,next) { return moved }
+            moved = true
+            b = next
+            if b[40] == 0u8 { return true }
+        }
+    }
+    moved
+}
+test "quick move enforces slot bounds and reverse Titanium order" {
+    assert reverse_slot(0u16) == 8u16 && reverse_slot(8u16) == 0u16
+    assert reverse_slot(9u16) == 35u16 && reverse_slot(35u16) == 9u16
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d {x:0.0f64,y:60.0f64,z:0.0f64})
+    let vitals = marrow.player_vitals_empty()
+    vitals.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(sim,1u32,.Some(vitals))
+    let m: Machine = Machine {dim:0i32,x:0i32,y:60i32,z:0i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let stack = marrow.StackHandle {key:resource.key_from_bits(prim.id_hash_full(rail_id(2u8))),amount:10i64,aux_val:0u64}
+        assert marrow.WorldWrite.set_player_slot(1u32,0u16,stack)
+        assert !quick_move(1u32,8u64,m,40u8)
+        assert quick_move(1u32,8u64,m,4u8)
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(1u32,0u16))
+        stack.amount = 62i64
+        assert marrow.WorldWrite.set_player_slot(1u32,5u16,stack)
+        assert quick_move(1u32,8u64,m,3u8)
+        assert marrow.WorldRead.player_slot_get(1u32,5u16).amount == 64i64
+        assert marrow.WorldRead.player_slot_get(1u32,8u16).amount == 8i64
+        assert !quick_move(1u32,8u64,m,3u8)
+    }
+}

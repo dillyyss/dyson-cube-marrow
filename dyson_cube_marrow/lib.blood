@@ -34,7 +34,7 @@ pub fn capacity(s: Sphere,c: Rules) -> u32 {
 pub fn progress(s: Sphere,c: Rules) -> f64 {
     s.sails.to_f64()/c.max_sails.to_f64()
 }
-// Called once per server level post-tick. Unused power does not accumulate.
+// Called once per Overworld level pre-tick. Unused power does not accumulate.
 pub fn generate(s: Sphere,c: Rules) -> Sphere {
     let out: Sphere = s.clone()
     out.consumed = 0u32
@@ -75,7 +75,7 @@ pub fn can_increase(s: Sphere,c: Rules,e: Ejector,item: Cargo,night: bool,rain: 
     if degrees <= 10.0f32 || degrees >= 350.0f32 || s.sails >= c.max_sails { return (e.clone(),false) }
     if item.sails > 0u32 && s.sails+item.sails > capacity(s,c) { return (e.clone(),false) }
     if item.beams > 0u32 && s.beams >= max_beams(c) { return (e.clone(),false) }
-    if e.ramp > 1u32 && e.energy < e.ramp*e.ramp*c.ejector_cost {
+    if e.ramp > 1u32 && e.energy.to_u64() < e.ramp.to_u64()*e.ramp.to_u64()*c.ejector_cost.to_u64() {
         let reset: Ejector = e.clone()
         reset.ramp = 1u32
         return (reset,false)
@@ -84,7 +84,7 @@ pub fn can_increase(s: Sphere,c: Rules,e: Ejector,item: Cargo,night: bool,rain: 
 }
 pub fn work(e: Ejector,c: Rules) -> Ejector {
     let out: Ejector = e.clone()
-    out.energy -= std.num.min(out.energy,out.ramp*out.ramp*c.ejector_cost)
+    out.energy -= std.num.min(out.energy.to_u64(),out.ramp.to_u64()*out.ramp.to_u64()*c.ejector_cost.to_u64()).to_u32()
     out
 }
 // All items in the single input slot share components. Apply capacity after
@@ -160,4 +160,3 @@ test "ramp zero primes without consuming input and shortages reset speed" {
     let (out,b) = finish(s,c,work(e,c),item)
     assert out.beams == 4u32 && b.energy == 0u32 && b.ramp == 1u32 && b.count == 0u32
 }
-

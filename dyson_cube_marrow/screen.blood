@@ -1,0 +1,200 @@
+namespace dyson_cube_marrow
+
+priv struct Panel {
+    pub packet: [u8; 40]
+    pub down: bool
+    pub pending: u8
+    pub age: u32
+}
+priv fn blank_panel() -> Panel {
+    Panel { packet:[0u8; 40],down:true,pending:0u8,age:0u32 }
+}
+priv fn valid_panel(p: [u8]) -> bool {
+    if p.len() != 40u64 || wire.get_u32_le(p,0u64) == 0u32 || wire.get_u32_le(p,12u64) == 0u32 || wire.get_u32_le(p,28u64) == 0u32 { return false }
+    if p[4] == 2u8 { return p[5] == 0u8 && p[6] == 0u8 && p[7] == 0u8 }
+    p[4] == 1u8 && p[5] < 120u8 && p[6] <= 64u8 && p[7] <= 4u8 && (p[6] == 0u8) == (p[7] == 0u8)
+}
+priv fn poll_panel() needs { marrow.Core, marrow.Ui, marrow.Net } {
+    let active: bool = marrow.Ui.gui_screen_id() == MACHINE_SCREEN.to_u32()
+    let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
+    defer marrow.state_release<Scene>(move lease)
+    let buf: [u8; 41] = [0u8; 41]
+    if !active { lease.value.panel = blank_panel() }
+    for i in 0u32..16u32 {
+        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v1"),mut buf) else { break }
+        if !active || n != 40u32 || !valid_panel(buf[0u64..40u64]) { continue }
+        if wire.get_u32_le(lease.value.panel.packet,0u64) != wire.get_u32_le(buf,0u64) { lease.value.panel.pending = 0u8 }
+        for j in 0u64..40u64 { lease.value.panel.packet[j] = buf[j] }
+        lease.value.panel.age = 0u32
+    }
+    if !active { return }
+    lease.value.panel.age += 1u32
+    if lease.value.panel.age > 40u32 { lease.value.panel = blank_panel() }
+    let req: [u8; 5] = [0u8; 5]
+    req[0] = lease.value.panel.pending
+    wire.put_u32_le(mut req,1u64,wire.get_u32_le(lease.value.panel.packet,0u64))
+    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v1"),req) { lease.value.panel.pending = 0u8 }
+}
+pub fn on_shutdown() needs { marrow.Core } { marrow.state_drop_client<Scene>(); marrow.state_drop_server<Scene>() }
+
+priv fn translated(key: str,a: str,b: str) -> str needs { marrow.Assets } {
+    let raw: [u8; 512] = [0u8; 512]
+    let n: u64 = marrow.Assets.localize(prim.id_hash_full(key),mut raw).to_u64()
+    if n == 0u64 || n > 512u64 { return key.clone() }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0u64
+    let first: bool = true
+    while i < n {
+        if raw[i] == '%' && i+1u64 < n {
+            if raw[i+1u64] == 's' {
+                let arg: [u8] = if first { a } else { b }
+                for j in 0u64..arg.len() { out.push_byte(arg[j]) }
+                first = false
+                i += 2u64
+                continue
+            }
+            if raw[i+1u64] == '%' { i += 1u64 }
+        }
+        out.push_byte(raw[i])
+        i += 1u64
+    }
+    std.text.from_utf8_slice(out.view_of()) catch { _ => "" }
+}
+priv fn grouped(n: u32) -> str {
+    let digits: str = "${n}"
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0u64..digits.len() {
+        if i > 0u64 && (digits.len()-i)%3u64 == 0u64 { out.push_byte(',') }
+        out.push_byte(digits.byte(i))
+    }
+    std.text.from_utf8_slice(out.view_of()) catch { _ => "" }
+}
+priv fn decimal_ratio(n: u64,d: u64,scale: u64) -> str {
+    if d == 0u64 { return "" }
+    let q: u64 = n*scale/d
+    let twice: u64 = 2u64*((n*scale)%d)
+    if twice > d || (twice == d && q%2u64 == 1u64) { q += 1u64 }
+    let whole: u64 = q/scale
+    let tail: u64 = q%scale
+    if tail == 0u64 { return "${whole}" }
+    let base: u64 = scale
+    while tail%10u64 == 0u64 { tail /= 10u64; base /= 10u64 }
+    if base == 1000u64 && tail < 10u64 { return "${whole}.00${tail}" }
+    if base >= 100u64 && tail < base/10u64 { return "${whole}.0${tail}" }
+    "${whole}.${tail}"
+}
+priv fn abbreviated(n: u32) -> str {
+    if n < 1000u32 { return "${n}" }
+    let scale: u64 = if n >= 1000000000u32 { 1000000000u64 } else if n >= 1000000u32 { 1000000u64 } else { 1000u64 }
+    let suffix: str = if scale == 1000u64 { "K" } else if scale == 1000000u64 { "M" } else { "B" }
+    let number: str = decimal_ratio(n.to_u64(),scale,10u64)
+    "${number}${suffix}"
+}
+priv fn atlas(x: f32,y: f32,u: f32,v: f32,w: f32,h: f32) needs { marrow.Ui } {
+    if h <= 0.0f32 { return }
+    let _: bool = marrow.Ui.sprite(prim.id_hash_full("assets/dysoncubeproject/textures/gui/sprites/titanium.png"),marrow.rect(u,v,w,h),marrow.rect(x,y,w,h),0xFFFFFFFFu32)
+}
+priv fn edge(x: f32,y: f32,w: f32,h: f32) needs { marrow.Ui } {
+    marrow.Ui.surface(marrow.rect(x,y,w,h),marrow.SurfaceStyle {
+        mode:marrow.SURF_SOLID_RECT,rgba0:0x80E6E6FFu32,rgba1:0x80E6E6FFu32,radius_px:0u8,border_half_px:0u8,
+        uv:(0u16,0u16,0u16,0u16),aux:(0u8,0u8,0u8,0u8),flags:0u8
+    })
+}
+priv fn panel_info(p: [u8],x: f32,y: f32) needs { marrow.Assets, marrow.Ui } {
+    let sails: u32 = wire.get_u32_le(p,20u64)
+    let cap: u32 = wire.get_u32_le(p,24u64)
+    let max: u32 = wire.get_u32_le(p,28u64)
+    let rows: u64 = if sails >= cap && sails < max { 7u64 } else { 6u64 }
+    let labels: [str; 7] = ["dyson_information","progress","power_gen","power_con","beams","sails","needs_more_beams"]
+    let args: [str; 7] = ["",decimal_ratio(sails.to_u64()*100u64,max.to_u64(),1000u64),abbreviated(wire.get_u32_le(p,32u64)),abbreviated(wire.get_u32_le(p,36u64)),grouped(wire.get_u32_le(p,16u64)),grouped(sails),""]
+    for i in 0u64..rows {
+        let label: str = labels[i]
+        let line: str = translated("gui.dysoncubeproject.${label}",args[i],abbreviated(cap))
+        let color: u32 = if i == 6u64 { 0xFF5555FFu32 } else { 0x5555FFFFu32 }
+        marrow.Ui.glyph_run(label,line,x,y+i.to_f32()*9.0f32,0u8,1.0f32,color,0u8)
+    }
+    let height: f32 = rows.to_f32()*9.0f32+4.0f32
+    edge(x-4.0f32,y-4.0f32,113.0f32,1.0f32)
+    edge(x-4.0f32,y-4.0f32+height,113.0f32,1.0f32)
+    edge(x-4.0f32,y-4.0f32,1.0f32,height)
+    edge(x+108.0f32,y-4.0f32,1.0f32,height)
+}
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, marrow.WorldRead } {
+    if marrow.Ui.gui_screen_id() != MACHINE_SCREEN.to_u32() { return }
+    let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
+    defer marrow.state_release<Scene>(move lease)
+    let p: [u8; 40] = lease.value.panel.packet.clone()
+    if !valid_panel(p) { return }
+    marrow.Ui.capture_mouse()
+    let (vw,vh) = marrow.Ui.viewport()
+    let x: f32 = std.f32.floor((vw-176.0f32)/2.0f32)
+    let y: f32 = std.f32.floor((vh-184.0f32)/2.0f32)
+    atlas(x,y,0.0f32,0.0f32,176.0f32,184.0f32)
+    let ray: bool = p[4] == 2u8
+    let title: str = if ray { "block.dysoncubeproject.ray_receiver_controller" } else { "block.dysoncubeproject.em_railejector_controller" }
+    marrow.Ui.glyph_run("title",translated(title,"",""),x+8.0f32,y+6.0f32,0u8,1.0f32,0x555555FFu32,0u8)
+    panel_info(p,x+if ray { 56.0f32 } else { 62.0f32 },y+24.0f32)
+    let ex: f32 = x+if ray { 19.0f32 } else { 26.0f32 }
+    let ey: f32 = y+if ray { 22.0f32 } else { 21.0f32 }
+    let e: f32 = std.num.min(50.0f32,std.f32.floor(50.0f32*wire.get_u32_le(p,8u64).to_f32()/wire.get_u32_le(p,12u64).to_f32()))
+    atlas(ex,ey,177.0f32,94.0f32,18.0f32,56.0f32)
+    atlas(ex+3.0f32,ey+53.0f32-e,196.0f32,147.0f32-e,12.0f32,e)
+    if !ray {
+        atlas(x+7.0f32,y+42.0f32,1.0f32,185.0f32,18.0f32,18.0f32)
+        if p[6] > 0u8 {
+            let cargo_view: marrow.ItemView = marrow.item_view_empty()
+            cargo_view.id = rail_id(p[7])
+            cargo_view.count = p[6].to_u32()
+            marrow.Ui.item("cargo",cargo_view,marrow.rect(x+8.0f32,y+43.0f32,16.0f32,16.0f32))
+        }
+        let h: f32 = std.f32.floor(50.0f32*p[5].to_f32()/120.0f32)
+        atlas(x+45.0f32,y+21.0f32,211.0f32,1.0f32,11.0f32,56.0f32)
+        atlas(x+48.0f32,y+24.0f32,229.0f32,1.0f32,5.0f32,50.0f32)
+        atlas(x+48.0f32,y+74.0f32-h,223.0f32,51.0f32-h,5.0f32,h)
+    }
+    for i in 0u16..36u16 {
+        let stack: marrow.StackHandle = marrow.WorldRead.player_slot_get(marrow.LOCAL_PLAYER_ID,i)
+        if marrow.stack_handle_is_empty(stack) { continue }
+        let view: marrow.ItemView = marrow.item_view_empty()
+        view.key = marrow.stack_handle_icon_key(stack)
+        view.count = stack.amount.to_u32()
+        let sy: f32 = if i < 9u16 { 160.0f32 } else { 102.0f32+(i/9u16-1u16).to_f32()*18.0f32 }
+        marrow.Ui.item("inv${i}",view,marrow.rect(x+8.0f32+(i%9u16).to_f32()*18.0f32,y+sy,16.0f32,16.0f32))
+    }
+    let (mx,my) = marrow.Input.mouse_pos()
+    let down: bool = (marrow.Input.mouse_buttons() & 1u32) != 0u32
+    if !ray && down && !lease.value.panel.down && (marrow.Input.key_down(340u32) || marrow.Input.key_down(344u32)) {
+        if mx >= x+8.0f32 && mx < x+24.0f32 && my >= y+43.0f32 && my < y+59.0f32 { lease.value.panel.pending = 3u8 }
+        for j in 0u8..36u8 {
+            let sx = x+8.0f32+(j%9u8).to_f32()*18.0f32
+            let sy = y+if j < 9u8 { 160.0f32 } else { 102.0f32+(j/9u8-1u8).to_f32()*18.0f32 }
+            if mx >= sx && mx < sx+16.0f32 && my >= sy && my < sy+16.0f32 { lease.value.panel.pending = j+4u8 }
+        }
+    }
+    for i in 0u8..2u8 {
+        let bx: f32 = x+9.0f32+i.to_f32()*18.0f32
+        let by: f32 = y+84.0f32
+        atlas(bx,by,196.0f32,31.0f32+i.to_f32()*15.0f32,14.0f32,14.0f32)
+        if mx >= bx && mx < bx+14.0f32 && my >= by && my < by+14.0f32 {
+            let key: str = if i == 0u8 { "gui.dysoncubeproject.subscribe" } else { "gui.dysoncubeproject.unsubscribe" }
+            marrow.Ui.tooltip(key,translated(key,"",""))
+            if down && !lease.value.panel.down { lease.value.panel.pending = i+1u8 }
+        }
+    }
+    lease.value.panel.down = down
+}
+test "menu numeric formatting and bounds" {
+    assert grouped(12003456u32) == "12,003,456"
+    assert abbreviated(1250000u32) == "1.2M"
+    assert abbreviated(1350000u32) == "1.4M"
+    assert decimal_ratio(1u64,1000u64,1000u64) == "0.001"
+    let p: [u8; 40] = [0u8; 40]
+    assert !valid_panel(p)
+    p[0] = 1u8
+    p[4] = 1u8
+    p[12] = 1u8
+    p[28] = 1u8
+    assert valid_panel(p)
+    p[5] = 120u8
+    assert !valid_panel(p)
+}

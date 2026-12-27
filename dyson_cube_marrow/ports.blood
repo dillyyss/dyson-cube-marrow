@@ -1,20 +1,24 @@
 namespace dyson_cube_marrow
 
-priv fn rail_port(m: Machine,domain: u64,cap: i64) -> bool needs { marrow.WorldWrite } {
-    if marrow.WorldWrite.port_set_flags(m.dim,m.x,m.y,m.z,prim.FACE_NONE,domain,marrow.PORT_FLAG_DYNAMIC) { return true }
-    if !marrow.WorldWrite.port_register(m.dim,m.x,m.y,m.z,prim.FACE_NONE,domain,marrow.PORT_ACCESS_INSERT,cap) { return false }
-    if marrow.WorldWrite.port_set_flags(m.dim,m.x,m.y,m.z,prim.FACE_NONE,domain,marrow.PORT_FLAG_DYNAMIC) { return true }
-    let _: bool = marrow.WorldWrite.port_unregister(m.dim,m.x,m.y,m.z,prim.FACE_NONE,domain)
+priv fn machine_port(m: Machine,domain: u64,cap: i64,upper: bool) -> bool needs { marrow.WorldWrite } {
+    let face: u8 = if upper { prim.FACE_NONE } else { prim.FACE_DOWN }
+    let y: i32 = if upper { m.y+1i32 } else { m.y }
+    let access: u8 = if m.receiver { marrow.PORT_ACCESS_EXTRACT } else { marrow.PORT_ACCESS_INSERT }
+    if marrow.WorldWrite.port_set_flags(m.dim,m.x,y,m.z,face,domain,marrow.PORT_FLAG_DYNAMIC) { return true }
+    if !marrow.WorldWrite.port_register(m.dim,m.x,y,m.z,face,domain,access,cap) { return false }
+    if marrow.WorldWrite.port_set_flags(m.dim,m.x,y,m.z,face,domain,marrow.PORT_FLAG_DYNAMIC) { return true }
+    let _: bool = marrow.WorldWrite.port_unregister(m.dim,m.x,y,m.z,face,domain)
     false
 }
-priv fn close_rail(m: Machine) needs { marrow.WorldWrite } {
-    let _: bool = marrow.WorldWrite.port_unregister(m.dim,m.x,m.y,m.z,prim.FACE_NONE,marrow.PORT_DOMAIN_ITEM)
-    let _: bool = marrow.WorldWrite.port_unregister(m.dim,m.x,m.y,m.z,prim.FACE_NONE,marrow.PORT_DOMAIN_ENERGY)
+priv fn close_ports(m: Machine) needs { marrow.WorldWrite } {
+    if !m.receiver { let _: bool = marrow.WorldWrite.port_unregister(m.dim,m.x,m.y+1i32,m.z,prim.FACE_NONE,marrow.PORT_DOMAIN_ENERGY) }
+    let _: bool = marrow.WorldWrite.port_unregister(m.dim,m.x,m.y,m.z,prim.FACE_DOWN,marrow.PORT_DOMAIN_ITEM)
+    let _: bool = marrow.WorldWrite.port_unregister(m.dim,m.x,m.y,m.z,prim.FACE_DOWN,marrow.PORT_DOMAIN_ENERGY)
 }
-priv fn rail_view(b: [u8],domain: u64) -> marrow.PortSlotView {
+priv fn rail_view(b: [u8],domain: u64) -> marrow.PortSlotView needs { marrow.Save } {
     let v: marrow.PortSlotView = marrow.port_slot_view_empty()
     if domain == marrow.PORT_DOMAIN_ENERGY {
-        v.capacity = defaults().ejector_buffer.to_i64()
+        v.capacity = server_rules().ejector_buffer.to_i64()
         v.amount = wire.get_u32_le(b,20u64).to_i64()
         if v.amount > 0i64 { v.resource_hash = content.CanonicalKey.energy("marrow","fe").id_hash }
     } else {
@@ -30,9 +34,16 @@ pub fn on_port_io() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldW
     let .Some(data) = directory_read() else { return false }
     for i in 0u64..128u64 {
         let at: u64 = 8u64+i*40u64
-        if data[at] != 1u8 { continue }
+        if data[at] == 0u8 { continue }
         let m: Machine = machine_at(data,at)
-        if m.dim != r.dim || m.x != r.x || m.y != r.y || m.z != r.z { continue }
+        if m.dim != r.dim || m.x != r.x || m.z != r.z { continue }
+        if m.y == r.y {
+            if r.face != prim.FACE_DOWN || r.query_face != prim.FACE_DOWN { continue }
+        } else if m.receiver || r.y != m.y+1i32 || r.domain != marrow.PORT_DOMAIN_ENERGY || r.face != prim.FACE_NONE { continue }
+        if m.receiver {
+            if r.domain != marrow.PORT_DOMAIN_ENERGY || target_machine(data,m.dim,m.x,m.y,m.z) is .None { return false }
+            return receiver_io(mut data,at,r)
+        }
         if !footprint_loaded(m) { return false }
         let .Some(child) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return false }
         let .Some(expected) = marrow.WorldRead.block_state_id("dysoncubeproject:em_railejector_controller") else { return false }
@@ -44,7 +55,7 @@ pub fn on_port_io() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldW
             if r.slot_start != 0u32 || r.amount <= 0i64 { return marrow.port_io_reply_slots(1u32,page[0u64..0u64]) }
             return marrow.port_io_reply_slots(1u32,page)
         }
-        let moved: i64 = rail_io(mut b,r)
+        let moved: i64 = rail_io(mut b,r,server_rules())
         if moved > 0i64 && !r.simulate && !marrow.Save.save_blob(rail_key(at),b) { return marrow.port_io_reply_amount(0i64) }
         return marrow.port_io_reply_amount(moved)
     }
@@ -77,9 +88,11 @@ test "server port request, saved progress, roof interruption and controller remo
             if structure_child(false,x,y,z) { marrow.WorldWrite.set_block(0i32,4i32+x,60i32+y,4i32+z,67u32) }
         }
         assert on_server_tick() == 1u64
-        assert rail_port(m,marrow.PORT_DOMAIN_ITEM,64i64)
+        assert machine_port(m,marrow.PORT_DOMAIN_ITEM,64i64,false)
     }
     let r: marrow.PortIoRequest = marrow.port_io_request_empty()
+    r.face = prim.FACE_DOWN
+    r.query_face = prim.FACE_DOWN
     r.op = marrow.PORT_IO_OP_INSERT
     r.amount = 2i64
     r.x = 4i32
@@ -103,5 +116,54 @@ test "server port request, saved progress, roof interruption and controller remo
         assert on_server_tick() == 0u64
         assert marrow.WorldRead.get_block(0i32,4i32,62i32,4i32) == 0u32
         assert marrow.WorldRead.get_block(0i32,4i32,63i32,4i32) == 9u32
+    }
+}
+
+priv fn receiver_io(mut d: [u8],at: u64,r: marrow.PortIoRequest) -> bool needs { marrow.WorldWrite, marrow.Save } {
+    let fe: u64 = content.CanonicalKey.energy("marrow","fe").id_hash
+    let energy: i64 = wire.get_u32_le(d,at+20u64).to_i64()
+    if r.op == marrow.PORT_IO_OP_QUERY {
+        let page: [marrow.PortSlotView; 1] = [marrow.PortSlotView { resource_hash: if energy > 0i64 { fe } else { 0u64 },amount:energy,capacity:server_rules().receiver_buffer.to_i64(),meta_id:0u32,flags:0u32 }]
+        if r.slot_start != 0u32 || r.amount <= 0i64 { return marrow.port_io_reply_slots(1u32,page[0u64..0u64]) }
+        return marrow.port_io_reply_slots(1u32,page)
+    }
+    if r.op != marrow.PORT_IO_OP_EXTRACT || r.amount <= 0i64 || r.meta_id != 0u32 || (r.resource_hash != 0u64 && r.resource_hash != fe) ||
+        (r.slot_start != 0u32 && r.slot_start != marrow.PORT_IO_SLOT_ANY) { return marrow.port_io_reply_amount(0i64) }
+    let n = std.num.min(energy,r.amount)
+    if !r.simulate && n > 0i64 {
+        wire.put_u32_le(mut d,at+20u64,(energy-n).to_u32())
+        if !marrow.Save.save_blob(DIRECTORY,d) { return marrow.port_io_reply_amount(0i64) }
+    }
+    marrow.port_io_reply_amount(n)
+}
+
+test "receiver extraction simulates first and persists only committed FE" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let r = marrow.port_io_request_empty()
+    r.domain = marrow.PORT_DOMAIN_ENERGY
+    r.op = marrow.PORT_IO_OP_EXTRACT
+    r.resource_hash = content.CanonicalKey.energy("marrow","fe").id_hash
+    r.amount = 65i64
+    r.simulate = true
+    let m = Machine {dim:0i32,x:0i32,y:60i32,z:0i32,receiver:true,hi:1u64,lo:2u64}
+    marrow.sim_set_port_io_request(sim,.Some(r))
+    provide { marrow.SimHost(sim) } {
+        let .Some(d) = directory_read() else { assert false; return }
+        encode_machine(mut d,8u64,m)
+        wire.put_u32_le(mut d,28u64,100u32)
+        assert marrow.Save.save_blob(DIRECTORY,d)
+        assert receiver_io(mut d,8u64,r)
+        assert wire.get_u32_le(d,28u64) == 100u32
+    }
+    let .Some(dry) = marrow.sim_take_port_io_reply(sim) else { assert false; return }
+    assert dry.amount_or_total == 65i64
+    r.simulate = false
+    marrow.sim_set_port_io_request(sim,.Some(r))
+    provide { marrow.SimHost(sim) } {
+        let .Some(d) = directory_read() else { assert false; return }
+        assert receiver_io(mut d,8u64,r)
+        let .Some(after) = directory_read() else { assert false; return }
+        assert wire.get_u32_le(after,28u64) == 35u32
     }
 }

@@ -27,11 +27,11 @@ priv fn output_fe(m: Machine,amount: u32,simulate: bool) -> u32 needs { marrow.W
     if n <= 0i64 || n > amount.to_i64() { return 0u32 }
     n.to_u32()
 }
-priv fn receiver_tick(mut data: [u8],at: u64,m: Machine) -> bool needs { marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
-    let c: Rules = defaults()
+priv fn receiver_tick(mut data: [u8],at: u64,m: Machine,c: Rules) -> bool needs { marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+
     let offset: u64 = at+20u64
     let before: u32 = wire.get_u32_le(data,offset)
-    if before > c.receiver_buffer { return false }
+
     let buffer: u32 = before
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return false }
     if before < c.receiver_buffer && overworld(m.dim) && daylight(w) && w.rain <= 0.2f32 && marrow.WorldRead.sees_sky(m.dim,m.x,m.y+4i32,m.z) {
@@ -55,7 +55,7 @@ priv fn receiver_tick(mut data: [u8],at: u64,m: Machine) -> bool needs { marrow.
     wire.put_u32_le(mut data,offset,buffer)
     buffer != before
 }
-priv fn generation_pass(data: [u8]) needs { marrow.Save } {
+priv fn generation_pass(data: [u8],c: Rules) needs { marrow.Save } {
     for i in 0u64..128u64 {
         let at: u64 = 8u64+i*40u64
         if data[at] == 0u8 { continue }
@@ -67,7 +67,7 @@ priv fn generation_pass(data: [u8]) needs { marrow.Save } {
         }
         if seen { continue }
         let .Some(s) = load_sphere(m.hi,m.lo) else { continue }
-        let next: Sphere = generate(s,defaults())
+        let next: Sphere = generate(s,c)
         if s.stored != next.stored || s.consumed != 0u32 { let _: bool = save_sphere(m.hi,m.lo,next) }
     }
 }
@@ -101,17 +101,17 @@ test "shared generation, limited energy sink and persisted remainder" {
         encode_machine(mut d,8u64,a)
         encode_machine(mut d,48u64,b)
         assert save_sphere(a.hi,a.lo,Sphere { beams: 1u32,sails: 5u32,stored: 0u32,consumed: 0u32 })
-        generation_pass(d)
+        generation_pass(d,defaults())
         assert overworld(0i32)
         assert marrow.WorldWrite.port_register(0i32,4i32,59i32,4i32,1u8,marrow.PORT_DOMAIN_ENERGY,marrow.PORT_ACCESS_BOTH,37i64)
-        let _: bool = receiver_tick(mut d,8u64,a)
+        let _: bool = receiver_tick(mut d,8u64,a,defaults())
         assert wire.get_u32_le(d,28u64) == 63u32
         let .Some(saved) = directory_read() else { assert false; return }
         assert wire.get_u32_le(saved,28u64) == 63u32
-        assert !receiver_tick(mut d,48u64,b)
+        assert !receiver_tick(mut d,48u64,b,defaults())
         assert wire.get_u32_le(d,68u64) == 0u32
-        generation_pass(d)
-        assert receiver_tick(mut d,48u64,b)
+        generation_pass(d,defaults())
+        assert receiver_tick(mut d,48u64,b,defaults())
         assert wire.get_u32_le(d,68u64) == 100u32
     }
 }

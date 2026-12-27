@@ -6,6 +6,6 @@ Mod {
     side: .Both
     namespaces: ["dysoncubeproject"]
     mc: ["26.4.1"]
-    caps: [.WorldRead, .WorldWrite, .Save]
-    hooks: [.BlockPlace, .ServerTick, .PortIo]
+    caps: [.WorldRead, .WorldWrite, .Save, .Files, .Hud, .Net, .Assets, .Input, .Render]
+    hooks: [.BlockPlace, .ServerTick, .PortIo, .WorldLoad, .ClientTick, .BlockInteract, .Hud2d, .Shutdown, .WorldRenderInstanced]
 }

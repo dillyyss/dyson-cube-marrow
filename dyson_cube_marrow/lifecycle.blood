@@ -115,10 +115,13 @@ priv fn bind_placement(ev: marrow.EventContext,receiver: bool) -> bool needs { m
 
 // Reconcile only after the host has committed a controller removal. A vetoed
 // break leaves the original controller intact and must leave its children too.
-pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let .Some(data) = directory_read() else { return 0u64 }
     let .Some(child) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return 0u64 }
     if child == 0u32 || child == marrow.BLOCK_UNLOADED { return 0u64 }
+    let c: Rules = server_rules()
+    advancement_tick(c)
+    generation_pass(data,c)
     let changed: bool = false
     let live: u64 = 0u64
     for i in 0u64..128u64 {
@@ -137,20 +140,27 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.WorldRead, marrow.Wor
             let _: bool = marrow.WorldWrite.drop_block_loot(m.dim,m.x,m.y,m.z,expected,0u32,marrow.TOOL_SLOT_NONE,0u64,0u32,0u32)
         }
         if state != expected || !intact {
-            if !m.receiver { close_rail(m) }
+            close_ports(m)
+            if !m.receiver {
+                if !recover_cargo(at,m) { continue }
+            }
             if remove_children(m,child,54i32) { data[at] = 0u8; changed = true }
             continue
         }
 
-        if m.receiver && receiver_tick(mut data,at,m) { changed = true }
+        if m.receiver { let _: bool = machine_port(m,marrow.PORT_DOMAIN_ENERGY,c.receiver_buffer.to_i64(),false) }
+        if m.receiver && receiver_tick(mut data,at,m,c) { changed = true }
         if !m.receiver {
-            let _: bool = rail_port(m,marrow.PORT_DOMAIN_ITEM,64i64)
-            let _: bool = rail_port(m,marrow.PORT_DOMAIN_ENERGY,defaults().ejector_buffer.to_i64())
-            run_rail(at,m)
+            let _: bool = machine_port(m,marrow.PORT_DOMAIN_ITEM,64i64,false)
+            let _: bool = machine_port(m,marrow.PORT_DOMAIN_ENERGY,c.ejector_buffer.to_i64(),false)
+            let _: bool = machine_port(m,marrow.PORT_DOMAIN_ENERGY,c.ejector_buffer.to_i64(),true)
+            run_rail(at,m,c)
         }
+        track_machine(i,m)
+        emit_cue(at,m)
         live += 1u64
     }
-    generation_pass(data)
+
     if changed { let _: bool = marrow.Save.save_blob(DIRECTORY,data) }
     live
 }

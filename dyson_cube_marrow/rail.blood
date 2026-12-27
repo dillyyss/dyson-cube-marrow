@@ -15,7 +15,7 @@ priv fn read_rail(at: u64,m: Machine) -> Option<[u8; 64]> needs { marrow.Save } 
     let v: Machine = machine_at(b,0u64)
     if b[0] != 1u8 || v.dim != m.dim || v.x != m.x || v.y != m.y || v.z != m.z || v.hi != m.hi || v.lo != m.lo { return .None }
     if b[1] > 64u8 || b[2] > 30u8 || b[3] >= 120u8 || b[40] > 64u8 || b[41] > 4u8 || (b[40] == 0u8) != (b[41] == 0u8) { return .None }
-    if wire.get_u32_le(b,20u64) > defaults().ejector_buffer { return .None }
+    if wire.get_u32_le(b,20u64) > 2147483647u32 { return .None }
     .Some(b)
 }
 priv fn rail_id(kind: u8) -> str {
@@ -25,13 +25,14 @@ priv fn rail_id(kind: u8) -> str {
     if kind == 4u8 { return "dysoncubeproject:solar_sail_package" }
     ""
 }
-priv fn rail_io(mut b: [u8],r: marrow.PortIoRequest) -> i64 {
+priv fn rail_io(mut b: [u8],r: marrow.PortIoRequest,c: Rules) -> i64 {
     if r.op != marrow.PORT_IO_OP_INSERT || r.meta_id != 0u32 || r.amount <= 0i64 ||
         (r.slot_start != 0u32 && r.slot_start != marrow.PORT_IO_SLOT_ANY) { return 0i64 }
     if r.domain == marrow.PORT_DOMAIN_ENERGY {
         if r.resource_hash != content.CanonicalKey.energy("marrow","fe").id_hash { return 0i64 }
         let stored: u32 = wire.get_u32_le(b,20u64)
-        let n: i64 = std.num.min(r.amount,(defaults().ejector_buffer-stored).to_i64())
+        if stored >= c.ejector_buffer { return 0i64 }
+        let n: i64 = std.num.min(r.amount,(c.ejector_buffer-stored).to_i64())
         if !r.simulate { wire.put_u32_le(mut b,20u64,stored+n.to_u32()) }
         return n
     }
@@ -47,8 +48,8 @@ priv fn rail_io(mut b: [u8],r: marrow.PortIoRequest) -> i64 {
 }
 // Titanium 1.21-4.0.40 ProgressBarComponent.tickBar increments by one,
 // runs work, resets progress, then finishes. ServerTick decrements cooldown last.
-priv fn rail_step(mut b: [u8],s: Sphere,w: marrow.WorldInfo,sky: bool) -> Option<Sphere> {
-    let c: Rules = defaults()
+priv fn rail_step(mut b: [u8],s: Sphere,w: marrow.WorldInfo,sky: bool,c: Rules) -> Option<Sphere> {
+
     if b[2] > 0u8 { b[2] -= 1u8; b[3] = 0u8; return .None }
     let .Some(item) = cargo(rail_id(b[41])) else { b[3] = 0u8; return .None }
     let e: Ejector = Ejector { ramp: b[1].to_u32(), cooldown: 0u32, energy: wire.get_u32_le(b,20u64), count: b[40].to_u32() }
@@ -68,13 +69,13 @@ priv fn rail_step(mut b: [u8],s: Sphere,w: marrow.WorldInfo,sky: bool) -> Option
     wire.put_u64_le(mut b,48u64,w.game_time.to_u64())
     .Some(out)
 }
-priv fn run_rail(at: u64,m: Machine) needs { marrow.Save, marrow.WorldRead } {
+priv fn run_rail(at: u64,m: Machine,c: Rules) needs { marrow.Save, marrow.WorldRead } {
     let .Some(b) = read_rail(at,m) else { return }
     if b[2] == 0u8 && b[40] == 0u8 && b[3] == 0u8 { return }
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return }
     let .Some(s) = load_sphere(m.hi,m.lo) else { return }
     let sky: bool = overworld(m.dim) && marrow.WorldRead.sees_sky(m.dim,m.x,m.y+2i32,m.z)
-    let completed: Option<Sphere> = rail_step(mut b,s,w,sky)
+    let completed: Option<Sphere> = rail_step(mut b,s,w,sky,c)
     if !marrow.Save.save_blob(rail_key(at),b) { return }
     if completed is .Some(out) { let _: bool = save_sphere(m.hi,m.lo,out) }
 }
@@ -85,30 +86,70 @@ test "filter, dry runs, warmup, cooldown and actual beam launch" {
     r.op = marrow.PORT_IO_OP_INSERT
     r.amount = 1i64
     r.resource_hash = prim.id_hash_full("minecraft:stone")
-    assert rail_io(mut b,r) == 0i64
+    assert rail_io(mut b,r,defaults()) == 0i64
     r.resource_hash = prim.id_hash_full("dysoncubeproject:beam_package")
     r.simulate = true
-    assert rail_io(mut b,r) == 1i64 && b[40] == 0u8
+    assert rail_io(mut b,r,defaults()) == 1i64 && b[40] == 0u8
     r.simulate = false
-    assert rail_io(mut b,r) == 1i64
+    assert rail_io(mut b,r,defaults()) == 1i64
     r.resource_hash = prim.id_hash_full("dysoncubeproject:beam")
-    assert rail_io(mut b,r) == 0i64
+    assert rail_io(mut b,r,defaults()) == 0i64
     r.domain = marrow.PORT_DOMAIN_ENERGY
     r.resource_hash = content.CanonicalKey.energy("marrow","fe").id_hash
     r.amount = 500000i64
-    assert rail_io(mut b,r) == 400000i64
+    assert rail_io(mut b,r,defaults()) == 400000i64
     let w: marrow.WorldInfo = marrow.world_info_empty()
     w.day_time = 3000i64
     let s: Sphere = empty_sphere()
-    let _ = rail_step(mut b,s,w,true)
+    let _ = rail_step(mut b,s,w,true,defaults())
     assert b[3] == 1u8
-    let _ = rail_step(mut b,s,w,false)
+    let _ = rail_step(mut b,s,w,false,defaults())
     assert b[3] == 0u8
-    for i in 0u32..120u32 { let _ = rail_step(mut b,s,w,true) }
+    for i in 0u32..120u32 { let _ = rail_step(mut b,s,w,true,defaults()) }
     assert b[1] == 1u8 && b[2] == 29u8 && b[40] == 1u8
-    for i in 0u32..148u32 { let _ = rail_step(mut b,s,w,true) }
+    for i in 0u32..148u32 { let _ = rail_step(mut b,s,w,true,defaults()) }
     assert b[3] == 119u8
-    let .Some(out) = rail_step(mut b,s,w,true) else { assert false; return }
+    let .Some(out) = rail_step(mut b,s,w,true,defaults()) else { assert false; return }
     assert out.beams == 4u32 && b[40] == 0u8 && b[41] == 0u8
     assert wire.get_u32_le(b,20u64) == 395200u32
+}
+
+// Reserve the complete stack before enqueueing. A rejected command restores
+// the record and keeps its directory slot for the next loaded tick.
+priv fn recover_cargo(at: u64,m: Machine) -> bool needs { marrow.Save, marrow.WorldWrite } {
+    let .Some(b) = read_rail(at,m) else { return false }
+    if b[40] == 0u8 { return true }
+    let cleared: [u8; 64] = b.clone()
+    cleared[40] = 0u8
+    cleared[41] = 0u8
+    if !marrow.Save.save_blob(rail_key(at),cleared) { return false }
+    let stack: marrow.StackHandle = marrow.StackHandle {
+        key: resource.key_from_bits(prim.id_hash_full(rail_id(b[41]))), amount: b[40].to_i64(), aux_val: 0u64
+    }
+    let pos: marrow.Vec3d = marrow.Vec3d { x: m.x.to_f64()+0.5f64,y: m.y.to_f64()+0.5f64,z: m.z.to_f64()+0.5f64 }
+    let vel: marrow.Vec3d = marrow.Vec3d { x: 0.0f64,y: 0.0f64,z: 0.0f64 }
+    if marrow.WorldWrite.drop_item_ex(m.dim,pos,vel,stack,-1i32) { return true }
+    let _: bool = marrow.Save.save_blob(rail_key(at),b)
+    false
+}
+
+test "rejected drop retains cargo and successful retry clears it once" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m: Machine = Machine { dim: 0i32,x: 4i32,y: 60i32,z: 4i32,receiver: false,hi: 2u64,lo: 3u64 }
+    marrow.sim_set_faults(sim,marrow.SimFaultConfig.fail_next(marrow.SIM_FAULT_DROP_ITEM,1u16))
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        b[40] = 64u8
+        b[41] = 4u8
+        assert marrow.Save.save_blob(rail_key(8u64),b)
+        assert !recover_cargo(8u64,m)
+        let .Some(held) = read_rail(8u64,m) else { assert false; return }
+        assert held[40] == 64u8 && held[41] == 4u8
+        assert recover_cargo(8u64,m)
+        let .Some(done) = read_rail(8u64,m) else { assert false; return }
+        assert done[40] == 0u8 && done[41] == 0u8
+        assert recover_cargo(8u64,m)
+    }
 }
