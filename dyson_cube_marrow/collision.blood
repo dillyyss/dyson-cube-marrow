@@ -1,0 +1,48 @@
+namespace dyson_cube_marrow
+
+priv fn pieces(ray: bool,x: i32,y: i32,z: i32,mut boxes: [content.QuarterBox]) -> u64 {
+    let n: u64 = 0u64
+    for j in 0u32..17u32 {
+        let .Some(a) = local_box(ray,j,x,y,z) else { continue }
+        boxes[n] = content.QuarterBox {
+            min_x:(a[0]*4.0f64).to_i16(),min_y:(a[1]*4.0f64).to_i16(),min_z:(a[2]*4.0f64).to_i16(),
+            max_x:(a[3]*4.0f64).to_i16(),max_y:(a[4]*4.0f64).to_i16(),max_z:(a[5]*4.0f64).to_i16()
+        }
+        n += 1u64
+    }
+    n
+}
+priv fn publish_shapes(m: Machine) -> bool needs { marrow.WorldWrite } {
+    let pick = prim.id_hash_full(if m.receiver { "dysoncubeproject:ray_receiver_controller" } else { "dysoncubeproject:em_railejector_controller" })
+    let base: Vec<marrow.BlockShapeBox> = Vec.new<marrow.BlockShapeBox>()
+    for j in 0u32..17u32 {
+        let .Some(a) = local_box(m.receiver,j,0i32,0i32,0i32) else { continue }
+        base.push(marrow.BlockShapeBox {
+            min_x:a[0].to_f32()/16.0f32,min_y:a[1].to_f32()/16.0f32,min_z:a[2].to_f32()/16.0f32,
+            max_x:a[3].to_f32()/16.0f32,max_y:a[4].to_f32()/16.0f32,max_z:a[5].to_f32()/16.0f32
+        })
+    }
+    if !marrow.WorldWrite.block_set_shape_override(pick,base.view_of()) { return false }
+    let boxes: [content.QuarterBox; 17] = [content.QuarterBox {min_x:0i16,min_y:0i16,min_z:0i16,max_x:0i16,max_y:0i16,max_z:0i16}; 17]
+    for i in 0i32..45i32 {
+        let (x,y,z) = child_offset(i)
+        if !structure_child(m.receiver,x,y,z) { continue }
+        let n = pieces(m.receiver,x,y,z,mut boxes)
+        if !marrow.WorldWrite.set_block_shape(m.dim,m.x+x,m.y+y,m.z+z,marrow.BLOCK_SHAPE_CH_ALL,boxes[0u64..n],pick) { return false }
+    }
+    true
+}
+test "clipped child boxes preserve empty gun cell and lens gaps" {
+    let b: [content.QuarterBox; 17] = [content.QuarterBox {min_x:0i16,min_y:0i16,min_z:0i16,max_x:0i16,max_y:0i16,max_z:0i16}; 17]
+    assert pieces(false,0i32,2i32,0i32,mut b) == 0u64
+    assert pieces(true,0i32,4i32,0i32,mut b) == 2u64
+    assert b[0].min_z == 48i16 && b[1].max_z == 16i16
+    assert pieces(false,-1i32,0i32,-1i32,mut b) == 2u64
+    assert b[0].min_x == 28i16 && b[0].max_y == 24i16
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:7u64,lo:8u64}
+        assert publish_shapes(m)
+    }
+}

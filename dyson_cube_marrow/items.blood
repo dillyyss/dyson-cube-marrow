@@ -54,6 +54,15 @@ priv fn register_machines(mut builder: content.ContentPackBuilder) {
             state_bits: 0u16, model_id: 0u32, loot_table_id: 0u32, map_color: 0xA7A7A7u32
         }
         content.ContentPackBuilder.add_block(mut builder,ns,paths[i],def)
+        if i == 2u64 {
+            let extras = content.block_extras_default()
+            extras.flags = content.MBLX_DYNAMIC_SHAPE | content.MBLX_EMPTY_OCCLUSION
+            let _ = content.ContentPackBuilder.set_block_extras(mut builder,ns,paths[i],extras)
+            let none: [content.QuarterBox; 0] = []
+            for ch in 0u8..3u8 {
+                let _ = content.ContentPackBuilder.set_block_shape_msh2_channel(mut builder,ns,paths[i],content.MSH2_STATE_DEFAULT,ch,none)
+            }
+        }
         if i < 2u64 {
             let item: content.ItemDef = component_item()
             item.category = content.ITEM_BLOCK_ITEM

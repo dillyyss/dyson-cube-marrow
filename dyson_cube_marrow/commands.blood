@@ -1,0 +1,185 @@
+namespace dyson_cube_marrow
+
+priv fn sphere_uuid(name: str) -> Option<(u64,u64)> {
+    if name.len() != 36u64 { return .None }
+    let digits: [u64; 2] = [0u64; 2]
+    for i in 0u64..36u64 {
+        let ch = name.byte(i)
+        if i == 8u64 || i == 13u64 || i == 18u64 || i == 23u64 {
+            if ch != '-' { return .None }
+            continue
+        }
+        if ch >= 'A' && ch <= 'F' { return .None }
+        let .Some(v) = prim.hex_nibble(ch) else { return .None }
+        let j: u64 = if i < 18u64 { 0u64 } else { 1u64 }
+        digits[j] = (digits[j] << 4u64) | v.to_u64()
+    }
+    if digits[0] == 0u64 && digits[1] == 0u64 { return .None }
+    .Some((digits[0],digits[1]))
+}
+priv fn sphere_text(hi: u64,lo: u64) -> str {
+    let hex: str = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..32u64 {
+        if i == 8u64 || i == 12u64 || i == 16u64 || i == 20u64 { out.push_byte('-') }
+        let word = if i < 16u64 { hi } else { lo }
+        out.push_byte(hex.byte((word >> ((15u64-i%16u64)*4u64)) & 15u64))
+    }
+    std.text.from_utf8_slice(out.view_of()) catch { _ => "" }
+}
+priv fn suggest_spheres(d: [u8]) needs { marrow.Core, marrow.WorldRead } {
+    if marrow.Core.tick()%40u64 != 0u64 { return }
+    let ids: [u32; 1024] = [0u32; 1024]
+    let n = std.num.min(1024u32,marrow.WorldRead.player_list(mut ids))
+    if n == 0u32 { return }
+    let words = std.bytes.Bytes.new()
+    for i in 0u64..128u64 {
+        let at = 8u64+i*40u64
+        if d[at] == 0u8 { continue }
+        let m = machine_at(d,at)
+        let duplicate: bool = false
+        for j in 0u64..i {
+            let p = 8u64+j*40u64
+            if d[p] != 0u8 && wire.get_u64_le(d,p+24u64) == m.hi && wire.get_u64_le(d,p+32u64) == m.lo { duplicate = true; break }
+        }
+        if duplicate { continue }
+        let name = sphere_text(m.hi,m.lo)
+        for k in 0u64..name.len() { words.push_byte(name.byte(k)) }
+        words.push_byte(10u8)
+    }
+    let names = std.text.from_utf8_slice(words.view_of()) catch { _ => return }
+    for i in 0u64..n.to_u64() {
+        if ids[i] != 0u32 && marrow.WorldRead.player_perm_level(ids[i]) == 4u8 {
+            let _ = marrow.Core.command_suggestions_set("dysoncubeproject","sphereId",ids[i],names)
+        }
+    }
+}
+priv fn command_tokens(src: str) -> Option<[str; 5]> {
+    let b: [u8] = src
+    let i: u64 = if b.len() > 0u64 && b[0] == '/' { 1u64 } else { 0u64 }
+    let args: [str; 5] = ["","","","",""]
+    for k in 0u64..5u64 {
+        while i < b.len() && b[i] == ' ' { i += 1u64 }
+        if i == b.len() { return .None }
+        let quote: u8 = if k == 3u64 && (b[i] == 34u8 || b[i] == 39u8) { b[i] } else { 0u8 }
+        if quote != 0u8 { i += 1u64 }
+        let word = std.bytes.Bytes.new()
+        while i < b.len() {
+            if quote == 0u8 && b[i] == ' ' { break }
+            if b[i] == quote { break }
+            if quote != 0u8 && b[i] == 92u8 {
+                i += 1u64
+                if i >= b.len() || (b[i] != 92u8 && b[i] != quote) { return .None }
+            }
+            if b[i] < 32u8 { return .None }
+            word.push_byte(b[i])
+            i += 1u64
+        }
+        if quote != 0u8 {
+            if i >= b.len() || b[i] != quote { return .None }
+            i += 1u64
+            if i >= b.len() || b[i] != ' ' { return .None }
+        }
+        args[k] = std.text.from_utf8_slice(word.view_of()) catch { _ => return .None }
+    }
+    if i != b.len() || args[0] != "dysoncubeproject" || args[3].len() > 512u64 { return .None }
+    .Some(args)
+}
+priv fn command_int(text: str) -> Option<i64> {
+    if text.len() == 0u64 { return .None }
+    let neg = text.byte(0u64) == '-'
+    let start: u64 = if neg { 1u64 } else { 0u64 }
+    if start == text.len() { return .None }
+    let v: i64 = 0i64
+    for i in start..text.len() {
+        let ch = text.byte(i)
+        if ch < '0' || ch > '9' { return .None }
+        v = v*10i64+(ch-'0').to_i64()
+        if v > 2147483648i64 { return .None }
+    }
+    if neg { return .Some(-v) }
+    if v > 2147483647i64 { return .None }
+    .Some(v)
+}
+// A literal Brigadier string need not be a UUID. Preserve its complete bytes
+// separately so a key collision cannot change a player's sphere.
+priv fn named_record(name: str) -> Option<[u8; 536]> needs { marrow.Save } {
+    let b: [u8; 536] = [0u8; 536]
+    let n = marrow.Save.load_blob(prim.id_hash_full("dysoncubeproject/named/${name}"),mut b)
+    if n == -1i64 {
+        wire.put_u32_le(mut b,0u64,0x314D4344u32)
+        wire.put_u32_le(mut b,4u64,name.len().to_u32())
+        for i in 0u64..name.len() { b[24u64+i] = name.byte(i) }
+    } else {
+        if n != 536i64 || wire.get_u32_le(b,0u64) != 0x314D4344u32 || wire.get_u32_le(b,4u64).to_u64() != name.len() { return .None }
+        for i in 0u64..name.len() { if b[24u64+i] != name.byte(i) { return .None } }
+    }
+    .Some(b)
+}
+priv fn apply_operator(level: u8,line: str) -> Option<str> needs { marrow.Save } {
+    if level != 4u8 { return .None }
+    let .Some(a) = command_tokens(line) else { return .None }
+    let add = a[1] == "add"
+    let beam = a[2] == "beams"
+    if (!add && a[1] != "set") || (!beam && a[2] != "panels") { return .None }
+    let .Some(v) = command_int(a[4]) else { return .None }
+    if !add && v < 0i64 { return .None }
+    let name = a[3]
+    let uuid = sphere_uuid(name)
+    let s = empty_sphere()
+    if uuid is .Some((hi,lo)) {
+        let .Some(current) = load_sphere(hi,lo) else { return .None }
+        s = current
+    } else {
+        let .Some(b) = named_record(name) else { return .None }
+        s.beams = wire.get_u32_le(b,8u64)
+        s.sails = wire.get_u32_le(b,12u64)
+    }
+    let c = server_rules()
+    let max = if beam { max_beams(c) } else { capacity(s,c) }
+    let old = if beam { s.beams } else { s.sails }
+    let raw = if add { (old.to_i64()+v).to_i32().to_i64() } else { v }
+    let value = std.num.min(max.to_i64(),std.num.max(0i64,raw)).to_u32()
+    if beam { s.beams = value } else { s.sails = value }
+    if uuid is .Some((hi,lo)) {
+        if !save_sphere(hi,lo,s) { return .None }
+    } else {
+        let .Some(b) = named_record(name) else { return .None }
+        wire.put_u32_le(mut b,8u64,s.beams)
+        wire.put_u32_le(mut b,12u64,s.sails)
+        if !marrow.Save.save_blob(prim.id_hash_full("dysoncubeproject/named/${name}"),b) { return .None }
+    }
+    if add {
+        let what = if beam { "Beams" } else { "Solar panels" }
+        return .Some("${what} for sphere '${name}' is now ${value}")
+    }
+    let what = if beam { "beams" } else { "solar panels" }
+    .Some("Set ${what} for sphere '${name}' to ${value}")
+}
+pub fn on_command_exec() -> bool needs { marrow.Core, marrow.Save, marrow.Net } {
+    let ev = marrow.current_command_event()
+    let .Some(msg) = apply_operator(ev.perm_level,ev.text.trim()) else { return false }
+    marrow.Core.cancel_event()
+    let _ = marrow.Net.send_system_message(ev.sender_id,marrow.MSG_KIND_SYSTEM,msg)
+    true
+}
+test "operator level, UUID identity and named sphere clamping" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        let id = sphere_text(42u64,55u64)
+        assert id == "00000000-0000-002a-0000-000000000037"
+        let cmd = "/dysoncubeproject set beams ${id} 5"
+        assert apply_operator(3u8,cmd) is .None
+        assert apply_operator(4u8,cmd) is .Some(_)
+        assert apply_operator(4u8,"dysoncubeproject set panels ${id} 100") is .Some(_)
+        assert apply_operator(4u8,"dysoncubeproject add beams ${id} -6") is .Some(_)
+        let .Some(s) = load_sphere(42u64,55u64) else { assert false; return }
+        assert s.beams == 0u32 && s.sails == 30u32
+        assert apply_operator(4u8,"dysoncubeproject set beams 'my test' 2") is .Some(_)
+        let .Some(msg) = apply_operator(4u8,"dysoncubeproject add panels 'my test' 14") else { assert false; return }
+        assert msg == "Solar panels for sphere 'my test' is now 12"
+        assert apply_operator(4u8,"dysoncubeproject set panels ${id} -1") is .None
+        assert apply_operator(4u8,"dysoncubeproject add beams ${id} 2147483648") is .None
+    }
+}

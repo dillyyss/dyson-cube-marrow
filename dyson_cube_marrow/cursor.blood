@@ -1,0 +1,191 @@
+namespace dyson_cube_marrow
+
+// Menu-local cursor. Never mirror it into Minecraft's carried stack too.
+// Persist against the player UUID so disconnects don't orphan held items.
+priv fn held_read(hi: u64,lo: u64) -> Option<[u8; 40]> needs { marrow.Save } {
+    let .Some((b,_)) = record_read(hi,lo,3u32) else { return .None }
+    if b[24] > 64u8 || b[25] > 4u8 || (b[24] == 0u8) != (b[25] == 0u8) { return .None }
+    .Some(b)
+}
+priv fn held_write(b: [u8]) -> bool needs { marrow.Save } {
+    marrow.Save.save_blob(record_key(wire.get_u64_le(b,8u64),wire.get_u64_le(b,16u64),3u32),b)
+}
+priv fn return_cursor(id: u32,b: [u8; 40]) -> bool needs { marrow.Save, marrow.WorldWrite } {
+    if b[24] == 0u8 { return true }
+    let empty = b.clone()
+    empty[24] = 0u8
+    empty[25] = 0u8
+    if !held_write(empty) { return false }
+    if marrow.WorldWrite.player_give(id,prim.id_hash_full(rail_id(b[25])),0u32,b[24].to_u32()) { return true }
+    let _ = held_write(b)
+    false
+}
+priv fn return_closed() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    let players: [u32; 1024] = [0u32; 1024]
+    let n = std.num.min(1024u32,marrow.WorldRead.player_list(mut players))
+    for i in 0u64..n.to_u64() {
+        let id = players[i]
+        if id == 0u32 { continue }
+        let .Some((hi,lo)) = marrow.WorldRead.player_uuid(id) else { continue }
+        let .Some(b) = held_read(hi,lo) else { continue }
+        if b[24] == 0u8 { continue }
+        if marrow.WorldRead.player_open_menu(id) is .Some(v) {
+            if menu_request_valid(v,0u8,0u32) && v.session_gen == wire.get_u32_le(b,28u64) { continue }
+        }
+        let _ = return_cursor(id,b)
+    }
+}
+// Positive is cursor -> slot. A negative amount picks up a full or rounded-up half stack.
+priv fn click_delta(held: u8,count: u8,right: bool) -> i64 {
+    if held == 0u8 {
+        if right { return -((count.to_i64()+1i64)/2i64) }
+        return -count.to_i64()
+    }
+    std.num.min(64i64-count.to_i64(),if right { 1i64 } else { held.to_i64() })
+}
+priv fn cursor_click(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40]) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
+    cursor_move(id,m,at,gen,op,old,64i64)
+}
+priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],limit: i64) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
+    if op < 40u8 || op > 113u8 || gen == 0u32 { return false }
+    if old[24] != 0u8 && wire.get_u32_le(old,28u64) != gen { return false }
+    let .Some(v) = marrow.WorldRead.player_vitals(id) else { return false }
+    if v.game_mode == marrow.GAME_MODE_SPECTATOR { return false }
+    let slot = (op-40u8)%37u8
+    let count: u8 = 0u8
+    let kind: u8 = 0u8
+    let rail: [u8; 64] = [0u8; 64]
+    if slot == 0u8 {
+        if m.receiver { return false }
+        let .Some(b) = read_rail(at,m) else { return false }
+        rail = b
+        count = rail[40]
+        kind = rail[41]
+    } else {
+        let stack = marrow.WorldRead.player_slot_get(id,slot.to_u16()-1u16)
+        if !marrow.stack_handle_is_empty(stack) {
+            if stack.aux_val != 0u64 || stack.amount > 64i64 { return false }
+            for i in 1u8..5u8 {
+                if stack.key.bits == prim.id_hash_full(rail_id(i)) { kind = i; break }
+            }
+            if kind == 0u8 { return false }
+            count = stack.amount.to_u8()
+        }
+    }
+    if old[24] > 0u8 && kind != 0u8 && kind != old[25] { return false }
+    let delta = std.num.min(limit,click_delta(old[24],count,op >= 77u8))
+    if delta == 0i64 { return false }
+    let item = if kind == 0u8 { old[25] } else { kind }
+    let next = old.clone()
+    next[24] = (old[24].to_i64()-delta).to_u8()
+    next[25] = if next[24] == 0u8 { 0u8 } else { item }
+    wire.put_u32_le(mut next,28u64,gen)
+    let hash = prim.id_hash_full(rail_id(item))
+    if slot != 0u8 && marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,hash,0u32,delta,0u16,true).moved != delta { return false }
+    if delta > 0i64 && !held_write(next) { return false }
+    let updated = rail.clone()
+    let applied: bool = false
+    if slot == 0u8 {
+        updated[40] = (count.to_i64()+delta).to_u8()
+        updated[41] = if updated[40] == 0u8 { 0u8 } else { item }
+        applied = marrow.Save.save_blob(rail_key(at),updated)
+    } else {
+        let result = marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,hash,0u32,delta,0u16,false)
+        applied = result.moved == delta
+        if !applied && result.moved != 0i64 {
+            let _ = marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,hash,0u32,-result.moved,0u16,false)
+        }
+    }
+    if !applied {
+        if delta > 0i64 { let _ = held_write(old) }
+        return false
+    }
+    if delta < 0i64 && !held_write(next) {
+        if slot == 0u8 { let _ = marrow.Save.save_blob(rail_key(at),rail) }
+        else { let _ = marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,hash,0u32,-delta,0u16,false) }
+        return false
+    }
+    true
+}
+test "right split, deposit one, stale session and close recovery" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d {x:0.0f64,y:60.0f64,z:0.0f64})
+    let v = marrow.player_vitals_empty()
+    v.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(sim,1u32,.Some(v))
+    let m = Machine {dim:0i32,x:0i32,y:60i32,z:0i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let stack = marrow.StackHandle {key:resource.key_from_bits(prim.id_hash_full(rail_id(1u8))),amount:9i64,aux_val:0u64}
+        assert marrow.WorldWrite.set_player_slot(1u32,0u16,stack)
+        let .Some(a) = held_read(1u64,2u64) else { assert false; return }
+        assert cursor_click(1u32,m,8u64,7u32,78u8,a)
+        let .Some(b) = held_read(1u64,2u64) else { assert false; return }
+        assert b[24] == 5u8 && marrow.WorldRead.player_slot_get(1u32,0u16).amount == 4i64
+        assert !cursor_click(1u32,m,8u64,8u32,77u8,b)
+        assert cursor_click(1u32,m,8u64,7u32,77u8,b)
+        let .Some(c) = held_read(1u64,2u64) else { assert false; return }
+        let .Some(r) = read_rail(8u64,m) else { assert false; return }
+        assert r[40] == 1u8 && c[24] == 4u8
+        assert return_cursor(1u32,c)
+        assert marrow.WorldRead.player_slot_get(1u32,0u16).amount == 8i64
+    }
+}
+
+// Validate the complete selection server-side. The packet never supplies
+// an item hash, amount, player identity or destination outside the menu.
+priv fn drag_slots(id: u32,m: Machine,at: u64,gen: u32,held: [u8; 40],mask: u64,right: bool) needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
+    if held[24] == 0u8 || mask == 0u64 || mask >> 37u64 != 0u64 || wire.get_u32_le(held,28u64) != gen { return }
+    let eligible: u64 = 0u64
+    let count: u8 = 0u8
+    for i in 0u64..37u64 {
+        if (mask & (1u64 << i)) == 0u64 { continue }
+        if i == 0u64 {
+            if m.receiver { continue }
+            let .Some(b) = read_rail(at,m) else { return }
+            if b[40] >= 64u8 || (b[41] != 0u8 && b[41] != held[25]) { continue }
+        } else {
+            let s = marrow.WorldRead.player_slot_get(id,i.to_u16()-1u16)
+            if !marrow.stack_handle_is_empty(s) && (s.aux_val != 0u64 || s.amount >= 64i64 || s.key.bits != prim.id_hash_full(rail_id(held[25]))) { continue }
+        }
+        eligible = eligible | (1u64 << i)
+        count += 1u8
+    }
+    if count == 0u8 || count > held[24] { return }
+    let amount: i64 = if right { 1i64 } else { (held[24]/count).to_i64() }
+    let hi = wire.get_u64_le(held,8u64)
+    let lo = wire.get_u64_le(held,16u64)
+    for i in 0u64..37u64 {
+        if (eligible & (1u64 << i)) == 0u64 { continue }
+        let .Some(current) = held_read(hi,lo) else { return }
+        if current[24] == 0u8 || current[25] != held[25] { return }
+        if !cursor_move(id,m,at,gen,40u8+i.to_u8(),current,amount) { return }
+    }
+}
+test "drag divides across player and machine, retaining the remainder" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d {x:0.0f64,y:60.0f64,z:0.0f64})
+    let v = marrow.player_vitals_empty()
+    v.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(sim,1u32,.Some(v))
+    let m = Machine {dim:0i32,x:0i32,y:60i32,z:0i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let .Some(b) = held_read(1u64,2u64) else { assert false; return }
+        b[24] = 11u8
+        b[25] = 3u8
+        wire.put_u32_le(mut b,28u64,5u32)
+        assert held_write(b)
+        drag_slots(1u32,m,8u64,5u32,b,7u64,false)
+        let .Some(after) = held_read(1u64,2u64) else { assert false; return }
+        let .Some(r) = read_rail(8u64,m) else { assert false; return }
+        assert r[40] == 3u8 && after[24] == 2u8
+        assert marrow.WorldRead.player_slot_get(1u32,0u16).amount == 3i64
+        assert marrow.WorldRead.player_slot_get(1u32,1u16).amount == 3i64
+        drag_slots(1u32,m,8u64,5u32,after,6u64,true)
+        assert marrow.WorldRead.player_slot_get(1u32,0u16).amount == 4i64
+        assert marrow.WorldRead.player_slot_get(1u32,1u16).amount == 4i64
+    }
+}

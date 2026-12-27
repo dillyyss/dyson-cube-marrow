@@ -5,9 +5,15 @@ namespace dyson_cube_marrow
 priv fn reverse_slot(i: u16) -> u16 {
     if i < 9u16 { 8u16-i } else { 44u16-i }
 }
-priv fn write_pair(sender: u32,slot: u16,stack: marrow.StackHandle,at: u64,old: [u8],updated: [u8]) -> bool needs { marrow.Save, marrow.WorldWrite } {
+priv fn write_pair(sender: u32,slot: u16,hash: u64,delta: i64,at: u64,old: [u8],updated: [u8]) -> bool needs { marrow.Save, marrow.WorldWrite } {
+    let probe = marrow.WorldWrite.player_inventory_transfer(sender,slot,hash,0u32,delta,0u16,true)
+    if probe.moved != delta || delta == 0i64 { return false }
     if !marrow.Save.save_blob(rail_key(at),updated) { return false }
-    if marrow.WorldWrite.set_player_slot(sender,slot,stack) { return true }
+    let result = marrow.WorldWrite.player_inventory_transfer(sender,slot,hash,0u32,delta,0u16,false)
+    if result.moved == delta { return true }
+    if result.moved != 0i64 {
+        let _ = marrow.WorldWrite.player_inventory_transfer(sender,slot,hash,0u32,-result.moved,0u16,false)
+    }
     let _: bool = marrow.Save.save_blob(rail_key(at),old)
     false
 }
@@ -27,9 +33,7 @@ priv fn quick_move(sender: u32,at: u64,m: Machine,op: u8) -> bool needs { marrow
         let next = b.clone()
         let moved = rail_io(mut next,req,server_rules())
         if moved <= 0i64 { return false }
-        stack.amount -= moved
-        if stack.amount == 0i64 { stack = marrow.stack_handle_empty() }
-        return write_pair(sender,slot,stack,at,b,next)
+        return write_pair(sender,slot,stack.key.bits,-moved,at,b,next)
     }
     if b[40] == 0u8 { return false }
     let hash = prim.id_hash_full(rail_id(b[41]))
@@ -48,8 +52,7 @@ priv fn quick_move(sender: u32,at: u64,m: Machine,op: u8) -> bool needs { marrow
             let next = b.clone()
             next[40] -= take.to_u8()
             if next[40] == 0u8 { next[41] = 0u8 }
-            stack.amount += take
-            if !write_pair(sender,slot,stack,at,b,next) { return moved }
+            if !write_pair(sender,slot,hash,take,at,b,next) { return moved }
             moved = true
             b = next
             if b[40] == 0u8 { return true }

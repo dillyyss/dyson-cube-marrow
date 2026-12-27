@@ -120,6 +120,7 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
     let .Some(child) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return 0u64 }
     if child == 0u32 || child == marrow.BLOCK_UNLOADED { return 0u64 }
     let c: Rules = server_rules()
+    suggest_spheres(data)
     advancement_tick(c)
     generation_pass(data,c)
     let changed: bool = false

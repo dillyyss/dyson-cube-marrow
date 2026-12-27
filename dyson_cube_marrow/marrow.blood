@@ -2,10 +2,20 @@ Mod {
     id: "dyson-cube-marrow"
     name: "Dyson Cube Project (Unofficial Marrow Edition)"
     version: "0.0.1"
-    sdk: "^0.3.15"
+    sdk: "^0.3.16"
     side: .Both
     namespaces: ["dysoncubeproject"]
     mc: ["26.4.1"]
     caps: [.WorldRead, .WorldWrite, .Save, .Files, .Hud, .Net, .Assets, .Input, .Render]
-    hooks: [.BlockPlace, .ServerTick, .PortIo, .WorldLoad, .ClientTick, .BlockInteract, .Hud2d, .Shutdown, .WorldRenderInstanced]
+    hooks: [.BlockPlace, .ServerTick, .PortIo, .WorldLoad, .ClientTick, .BlockInteract, .Hud2d, .Shutdown, .WorldRenderInstanced, .CommandExec]
+    commands: [Command { name: "dysoncubeproject", side: .Server, perm_level: 4, children: [
+        Literal { name: "set", children: [
+            Literal { name: "beams", children: [Arg { name: "sphereId", kind: .String, children: [Arg { name: "value", kind: .Int, min: 0, executable: true }] }] },
+            Literal { name: "panels", children: [Arg { name: "sphereId", kind: .String, children: [Arg { name: "value", kind: .Int, min: 0, executable: true }] }] }
+        ] },
+        Literal { name: "add", children: [
+            Literal { name: "beams", children: [Arg { name: "sphereId", kind: .String, children: [Arg { name: "delta", kind: .Int, executable: true }] }] },
+            Literal { name: "panels", children: [Arg { name: "sphereId", kind: .String, children: [Arg { name: "delta", kind: .Int, executable: true }] }] }
+        ] }
+    ] }]
 }

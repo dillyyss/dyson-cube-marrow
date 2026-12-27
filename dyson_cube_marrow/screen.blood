@@ -1,16 +1,19 @@
 namespace dyson_cube_marrow
 
 priv struct Panel {
-    pub packet: [u8; 40]
+    pub packet: [u8; 42]
+    pub drag: u64
+    pub dragging_right: bool
     pub down: bool
     pub pending: u8
     pub age: u32
 }
 priv fn blank_panel() -> Panel {
-    Panel { packet:[0u8; 40],down:true,pending:0u8,age:0u32 }
+    Panel { packet:[0u8; 42],drag:0u64,dragging_right:false,down:true,pending:0u8,age:0u32 }
 }
 priv fn valid_panel(p: [u8]) -> bool {
-    if p.len() != 40u64 || wire.get_u32_le(p,0u64) == 0u32 || wire.get_u32_le(p,12u64) == 0u32 || wire.get_u32_le(p,28u64) == 0u32 { return false }
+    if p.len() != 42u64 || wire.get_u32_le(p,0u64) == 0u32 || wire.get_u32_le(p,12u64) == 0u32 || wire.get_u32_le(p,28u64) == 0u32 { return false }
+    if p[40] > 64u8 || p[41] > 4u8 || (p[40] == 0u8) != (p[41] == 0u8) { return false }
     if p[4] == 2u8 { return p[5] == 0u8 && p[6] == 0u8 && p[7] == 0u8 }
     p[4] == 1u8 && p[5] < 120u8 && p[6] <= 64u8 && p[7] <= 4u8 && (p[6] == 0u8) == (p[7] == 0u8)
 }
@@ -18,22 +21,27 @@ priv fn poll_panel() needs { marrow.Core, marrow.Ui, marrow.Net } {
     let active: bool = marrow.Ui.gui_screen_id() == MACHINE_SCREEN.to_u32()
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
-    let buf: [u8; 41] = [0u8; 41]
+    let buf: [u8; 43] = [0u8; 43]
     if !active { lease.value.panel = blank_panel() }
     for i in 0u32..16u32 {
-        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v1"),mut buf) else { break }
-        if !active || n != 40u32 || !valid_panel(buf[0u64..40u64]) { continue }
-        if wire.get_u32_le(lease.value.panel.packet,0u64) != wire.get_u32_le(buf,0u64) { lease.value.panel.pending = 0u8 }
-        for j in 0u64..40u64 { lease.value.panel.packet[j] = buf[j] }
+        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v2"),mut buf) else { break }
+        if !active || n != 42u32 || !valid_panel(buf[0u64..42u64]) { continue }
+        if wire.get_u32_le(lease.value.panel.packet,0u64) != wire.get_u32_le(buf,0u64) { lease.value.panel.pending = 0u8; lease.value.panel.drag = 0u64 }
+        for j in 0u64..42u64 { lease.value.panel.packet[j] = buf[j] }
         lease.value.panel.age = 0u32
     }
     if !active { return }
     lease.value.panel.age += 1u32
     if lease.value.panel.age > 40u32 { lease.value.panel = blank_panel() }
-    let req: [u8; 5] = [0u8; 5]
+    let req: [u8; 13] = [0u8; 13]
     req[0] = lease.value.panel.pending
     wire.put_u32_le(mut req,1u64,wire.get_u32_le(lease.value.panel.packet,0u64))
-    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v1"),req) { lease.value.panel.pending = 0u8 }
+    let n: u64 = if req[0] >= 114u8 { 13u64 } else { 5u64 }
+    wire.put_u64_le(mut req,5u64,lease.value.panel.drag)
+    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v2"),req[0u64..n]) {
+        lease.value.panel.pending = 0u8
+        if n == 13u64 { lease.value.panel.drag = 0u64 }
+    }
 }
 pub fn on_shutdown() needs { marrow.Core } { marrow.state_drop_client<Scene>(); marrow.state_drop_server<Scene>() }
 
@@ -123,7 +131,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
     if marrow.Ui.gui_screen_id() != MACHINE_SCREEN.to_u32() { return }
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
-    let p: [u8; 40] = lease.value.panel.packet.clone()
+    let p: [u8; 42] = lease.value.panel.packet.clone()
     if !valid_panel(p) { return }
     marrow.Ui.capture_mouse()
     let (vw,vh) = marrow.Ui.viewport()
@@ -162,14 +170,34 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
         marrow.Ui.item("inv${i}",view,marrow.rect(x+8.0f32+(i%9u16).to_f32()*18.0f32,y+sy,16.0f32,16.0f32))
     }
     let (mx,my) = marrow.Input.mouse_pos()
-    let down: bool = (marrow.Input.mouse_buttons() & 1u32) != 0u32
-    if !ray && down && !lease.value.panel.down && (marrow.Input.key_down(340u32) || marrow.Input.key_down(344u32)) {
-        if mx >= x+8.0f32 && mx < x+24.0f32 && my >= y+43.0f32 && my < y+59.0f32 { lease.value.panel.pending = 3u8 }
+    let buttons = marrow.Input.mouse_buttons()
+    let down: bool = (buttons & 3u32) != 0u32
+    let right: bool = (buttons & 2u32) != 0u32
+    let shift = marrow.Input.key_down(340u32) || marrow.Input.key_down(344u32)
+    let base: u8 = if shift { 3u8 } else if right { 77u8 } else { 40u8 }
+    if p[40] != 0u8 {
+        let icon = marrow.item_view_empty()
+        icon.id = rail_id(p[41])
+        icon.count = p[40].to_u32()
+        marrow.Ui.item("held",icon,marrow.rect(mx-8.0f32,my-8.0f32,16.0f32,16.0f32))
+    }
+    if down && (!lease.value.panel.down || lease.value.panel.drag != 0u64) {
+        let slot: u8 = 255u8
+        if !ray && mx >= x+8.0f32 && mx < x+24.0f32 && my >= y+43.0f32 && my < y+59.0f32 { slot = 0u8 }
         for j in 0u8..36u8 {
             let sx = x+8.0f32+(j%9u8).to_f32()*18.0f32
             let sy = y+if j < 9u8 { 160.0f32 } else { 102.0f32+(j/9u8-1u8).to_f32()*18.0f32 }
-            if mx >= sx && mx < sx+16.0f32 && my >= sy && my < sy+16.0f32 { lease.value.panel.pending = j+4u8 }
+            if mx >= sx && mx < sx+16.0f32 && my >= sy && my < sy+16.0f32 { slot = 1u8+j }
         }
+        if slot < 37u8 {
+            if p[40] > 0u8 && !shift {
+                if lease.value.panel.drag == 0u64 { lease.value.panel.dragging_right = right }
+                lease.value.panel.drag = lease.value.panel.drag | (1u64 << slot.to_u64())
+            } else if !lease.value.panel.down { lease.value.panel.pending = base+slot }
+        }
+    }
+    if !down && lease.value.panel.down && lease.value.panel.drag != 0u64 {
+        lease.value.panel.pending = if lease.value.panel.dragging_right { 115u8 } else { 114u8 }
     }
     for i in 0u8..2u8 {
         let bx: f32 = x+9.0f32+i.to_f32()*18.0f32
@@ -178,7 +206,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
         if mx >= bx && mx < bx+14.0f32 && my >= by && my < by+14.0f32 {
             let key: str = if i == 0u8 { "gui.dysoncubeproject.subscribe" } else { "gui.dysoncubeproject.unsubscribe" }
             marrow.Ui.tooltip(key,translated(key,"",""))
-            if down && !lease.value.panel.down { lease.value.panel.pending = i+1u8 }
+            if down && !right && !lease.value.panel.down { lease.value.panel.pending = i+1u8 }
         }
     }
     lease.value.panel.down = down
@@ -188,7 +216,7 @@ test "menu numeric formatting and bounds" {
     assert abbreviated(1250000u32) == "1.2M"
     assert abbreviated(1350000u32) == "1.4M"
     assert decimal_ratio(1u64,1000u64,1000u64) == "0.001"
-    let p: [u8; 40] = [0u8; 40]
+    let p: [u8; 42] = [0u8; 42]
     assert !valid_panel(p)
     p[0] = 1u8
     p[4] = 1u8
