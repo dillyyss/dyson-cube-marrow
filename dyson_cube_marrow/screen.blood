@@ -64,24 +64,44 @@ priv fn translated(key: str,a: str,b: str) -> str needs { marrow.Assets } {
     let raw: [u8; 512] = [0u8; 512]
     let n: u64 = marrow.Assets.localize(prim.id_hash_full(key),mut raw).to_u64()
     if n == 0u64 || n > 512u64 { return key.clone() }
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    let i: u64 = 0u64
-    let first: bool = true
+    format_translation(raw[0u64..n],a,b)
+}
+// Explicit Java format indices do not advance the implicit argument index.
+priv fn format_translation(raw: [u8],a: str,b: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let n = raw.len()
+    let i = 0u64
+    let implicit = 0u64
     while i < n {
-        if raw[i] == '%' && i+1u64 < n {
-            if raw[i+1u64] == 's' {
-                let arg: [u8] = if first { a } else { b }
-                for j in 0u64..arg.len() { out.push_byte(arg[j]) }
-                first = false
-                i += 2u64
-                continue
-            }
-            if raw[i+1u64] == '%' { i += 1u64 }
+        if raw[i] != '%' {
+            out.push_byte(raw[i])
+            i += 1u64
+            continue
         }
-        out.push_byte(raw[i])
+        i += 1u64
+        if i < n && raw[i] == '%' {
+            out.push_byte('%')
+            i += 1u64
+            continue
+        }
+        let arg = implicit
+        if i+2u64 < n && raw[i] >= '1' && raw[i] <= '2' && raw[i+1u64] == 36u8 {
+            arg = (raw[i]-49u8).to_u64()
+            i += 2u64
+        } else { implicit += 1u64 }
+        if i >= n || raw[i] != 's' || arg > 1u64 {
+            return std.text.from_utf8_slice(raw) catch { _ => "" }
+        }
+        let text: [u8] = if arg == 0u64 { a } else { b }
+        for j in 0u64..text.len() { out.push_byte(text[j]) }
         i += 1u64
     }
     std.text.from_utf8_slice(out.view_of()) catch { _ => "" }
+}
+test "translated machine labels respect indexed and escaped placeholders" {
+    assert format_translation("%2$$s/%1$$s %s%%","4","7") == "7/4 4%"
+    assert format_translation("%s/%s","4","7") == "4/7"
+    assert format_translation("%s %d","4","7") == "%s %d"
 }
 priv fn grouped(n: u32) -> str {
     let digits: str = "${n}"
@@ -387,6 +407,17 @@ priv fn receive_panel(mut panel: Panel,buf: [u8]) -> bool {
         panel.pending = 0u8
         panel.drag = 0u64
     }
+    // A delayed cursor update can arrive between mouse-down and release.
+    // Never distribute a replacement stack using the previous drag gesture.
+    if panel.drag != 0u64 {
+        for j in 40u64..50u64 {
+            if panel.packet[j] != next[j] {
+                panel.drag = 0u64
+                if panel.pending == 114u8 || panel.pending == 115u8 { panel.pending = 0u8 }
+                break
+            }
+        }
+    }
     panel.packet = next
     panel.age = 0u32
     true
@@ -416,6 +447,26 @@ test "menu snapshots reject previous opens and compact updates preserve sphere v
     p[16] = 65u8
     assert !receive_panel(mut panel,p[0u64..34u64])
     assert panel.packet[40] == 2u8
+}
+
+test "energy updates retain drag but replacing held stack cancels queued distribution" {
+    let panel = blank_panel()
+    panel.token = 77u64
+    let p: [u8;58] = [0u8;58]
+    p[0] = 3u8
+    p[4] = 1u8
+    p[12] = 10u8
+    p[28] = 64u8
+    p[40] = 3u8
+    p[41] = 1u8
+    p[50] = 77u8
+    assert receive_panel(mut panel,p)
+    panel.drag = 3u64
+    panel.pending = 114u8
+    p[8] = 1u8
+    assert receive_panel(mut panel,p) && panel.drag == 3u64 && panel.pending == 114u8
+    p[40] = 2u8
+    assert receive_panel(mut panel,p) && panel.drag == 0u64 && panel.pending == 0u8
 }
 
 test "Java DecimalFormat power and progress halfway cases" {
@@ -484,6 +535,10 @@ priv fn receive_items(mut panel: Panel,mut buf: [u8]) -> bool needs { marrow.Ui 
         let meta = marrow.Ui.component_intern_client(patch)
         if meta == 0u32 || meta == 4294967295u32 { return false }
         candidate.cargo_meta = meta
+    }
+    if candidate.drag != 0u64 && candidate.held_meta != panel.held_meta {
+        candidate.drag = 0u64
+        if candidate.pending == 114u8 || candidate.pending == 115u8 { candidate.pending = 0u8 }
     }
     panel = candidate
     true
