@@ -131,14 +131,15 @@ priv fn receive_motion(mut scene: Scene,v: Motion,hint: u64) {
     for j in 0u64..n {
         let i = (hint+j)%n
         let old = scene.slots.view_of()[i].clone()
-        if old.kind == 0u8 {
-            if empty == n { empty = i }
-        } else if old.dim == v.dim && old.x == v.x && old.y == v.y && old.z == v.z {
+        // Expiry clears kind but leaves age and stamp until the slot is reused.
+        // A never-used slot has age zero, including at the world origin.
+        if (old.kind != 0u8 || old.age != 0u32) && old.dim == v.dim && old.x == v.x && old.y == v.y && old.z == v.z {
             // A delayed pose must not rewind charge, refresh expiry or replay a sound.
             if old.stamp >= v.stamp { return }
             let cells = scene.slots.view_of_mut(); cells[i] = v.clone()
             return
         }
+        if old.kind == 0u8 && empty == n { empty = i }
     }
     if empty == n { scene.slots.push(v.clone()) }
     else { let cells = scene.slots.view_of_mut(); cells[empty] = v.clone() }
@@ -430,6 +431,28 @@ test "older or duplicate poses cannot restart charge cues or extend expiry" {
     v.charge = 8u8
     receive_motion(mut scene,v,4u64)
     assert scene.slots.view_of()[4].age == 0u32 && scene.slots.view_of()[4].charge == 8u8
+}
+test "expired charge poses reject replay until slot reuse and reset on world change" {
+    let scene = new_scene()
+    let v = idle_motion()
+    v.kind = 1u8
+    v.charge = 7u8
+    v.stamp = 11u64
+    receive_motion(mut scene,v,4u64)
+    { let cells = scene.slots.view_of_mut(); cells[4].kind = 0u8; cells[4].age = 21u32 }
+    receive_motion(mut scene,v,5u64)
+    v.stamp = 10u64
+    receive_motion(mut scene,v,6u64)
+    for i in 0u64..scene.slots.len() { assert scene.slots.view_of()[i].kind == 0u8 }
+    v.stamp = 12u64
+    receive_motion(mut scene,v,5u64)
+    assert scene.slots.view_of()[4].kind == 1u8 && scene.slots.view_of()[4].age == 0u32
+    let id = marrow.world_identity_empty()
+    id.world_epoch = 2u64
+    refresh_identity(mut scene,id)
+    v.stamp = 0u64
+    receive_motion(mut scene,v,4u64)
+    assert scene.slots.view_of()[4].kind == 1u8 && scene.slots.view_of()[4].stamp == 0u64
 }
 test "client poses sharing a directory hint remain independent and recycle expired slots" {
     let scene = new_scene()

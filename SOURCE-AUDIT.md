@@ -58,7 +58,7 @@ Generation follows signed Java multiplication and refill. Negative balances cann
 
 #### Local validation and remaining differences
 
-The isolated Windows build uses [Marrow 0.3.19](https://github.com/MarrowMC/marrow/releases/tag/v0.3.19), Blood 0.0.25 and Minecraft 26.4.1. The 107 automated checks include 101 core checks and six model checks. Simulator coverage includes simultaneous cursor and cargo patches over 12 KB each, cache invalidation, creative cloning and survival refusal, a partial player transfer and reversal calculation, custom stack limits, command demotion, delayed poses, signed capacity, charge timing and per-item launch order. The simulator does not test GPU pixels or process crashes.
+The isolated Windows build uses [Marrow 0.3.20](https://github.com/MarrowMC/marrow/releases/tag/v0.3.20), Blood 0.0.25 and Minecraft 26.4.1. The 108 automated checks include 102 core checks and six model checks. Simulator coverage includes simultaneous cursor and cargo patches over 12 KB each, cache invalidation, creative cloning and survival refusal, a partial player transfer and reversal calculation, custom stack limits, command demotion, delayed poses, signed capacity, charge timing and per-item launch order. The simulator does not test GPU pixels or process crashes.
 
 - The [host serializer](https://github.com/MarrowMC/marrow/blob/v0.3.19/host/src/mc264/java/com/marrow/mc264/Mc264StackSerializer.java) encodes max_stack_size as tagged big-endian NBT. Empty, malformed, removed or out-of-range overrides are refused. Component patches over 16,384 bytes remain a local limit. The six unlock criteria use the native 26.4.1 recipes field.
 - Player inventory writes, external FE transfers, drops and Save writes do not share a transaction. Net movement is reconciled on partial quick moves and cursor clicks. Failed recovery writes or interruption between commits still need fault testing.
@@ -77,3 +77,13 @@ The isolated Windows build uses [Marrow 0.3.19](https://github.com/MarrowMC/marr
 ## Local changes after 0.0.2
 
 Indexed translation arguments and escaped percent signs are covered by simulator checks. Menu updates preserve drag selections across energy changes and cancel distribution when the held stack changes. Test with a second client under latency. These changes are local and do not affect registry availability.
+
+## Local Marrow 0.3.20 audit
+
+An expired pose retains its server tick until the slot is reused or the client changes world or dimension. A repeated charge snapshot cannot replay its sound during that interval. The regression covers a changed lookup hint, an older packet, a newer packet and a fresh world at tick zero. A recycled slot has no history for the displaced machine. No extra per-position history is allocated.
+
+- Checked Java generation and refill against the signed 32-bit multiply, add and minimum. At the accepted positive configuration limits, ceiling division and the 64-item ramp cost fit the existing wide intermediates. The Java ejector uses Math.pow and double arithmetic. Negative capacity or energy caused by overflow remains clamped at unsigned transfer boundaries. Exact negative transfers would violate conservation.
+- The SDK has no JVM formatting-locale or DecimalFormat symbols service. Minecraft translation selection alone cannot determine the user's numeric separators.
+- The 16 KiB canonical patch cap is local. Larger patches need bounded fragmentation, reassembly, persistence and backpressure across both endpoints. Redacted components require a lossless host transfer operation. The detached-container rollback changes do not give the custom menu atomic player, port and Save commits.
+- Full break overlays still need client breaker IDs and stages. Custom daylight needs the dimension's fixed or dynamic clock. Exact drops need level RNG access. Operator broadcast needs command-source recipient filtering and localized feedback.
+- No in-world verification, installation or publication of this checkpoint.

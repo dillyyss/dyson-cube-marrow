@@ -48,7 +48,7 @@ Estimated standalone implementation is **96.25/100**. Each of the ten areas belo
 
 ## Local development after 0.0.1
 
-Use matching development builds on both endpoints. The local script uses build/tools319/unpacked for the SDK and runtime and reuses Blood 0.0.25 in build/tools317/blood/bin. It writes build/dyson-dev319.clot. The registry builds its own platform binaries from the source and asset layers.
+Use matching development builds on both endpoints. The local script targets Marrow 0.3.20 and uses build/tools320/unpacked for the SDK and runtime and reuses Blood 0.0.25 in build/tools317/blood/bin. It writes build/dyson-dev320.clot. The registry builds its own platform binaries from the source and asset layers.
 
 Back up your world before trying the development build. The first 128 directory records retain their offsets. When all slots are occupied, placement appends another 128 records within the SDK save payload limit. An extended directory cannot be opened by the alpha. The client uses visible controller coordinates to distinguish tracking updates with the same slot hint.
 
