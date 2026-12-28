@@ -38,11 +38,14 @@ priv fn output_fe(m: Machine,amount: u32,simulate: bool) -> u32 needs { marrow.W
 priv fn receiver_key(at: u64) -> u64 { 0x4443505245435600u64+at }
 priv fn save_balance(at: u64,m: Machine,amount: u32) -> bool needs { marrow.Save } {
     if !m.receiver || amount > 2147483647u32 { return false }
+    marrow.Save.save_blob(receiver_key(at),balance_bytes(at,m,amount))
+}
+priv fn balance_bytes(at: u64,m: Machine,amount: u32) -> [u8;48] {
     let b: [u8; 48] = [0u8; 48]
     encode_machine(mut b,0u64,m)
     wire.put_u32_le(mut b,20u64,amount)
     wire.put_u64_le(mut b,40u64,receiver_key(at))
-    marrow.Save.save_blob(receiver_key(at),b)
+    b
 }
 priv fn balance(data: [u8],at: u64) -> Option<u32> needs { marrow.Save } {
     if data[at] != 2u8 { return .None }
@@ -75,11 +78,8 @@ priv fn receiver_tick(data: [u8],at: u64,m: Machine,c: Rules) -> bool needs { ma
     if before < c.receiver_buffer && overworld(m.dim) && daylight(w) && w.rain <= 0.2f32 && marrow.WorldRead.sees_sky(m.dim,m.x,m.y+4i32,m.z) {
         if load_sphere(m.hi,m.lo) is .Some(s) {
             let (next,total) = receive(s,c,before,true,false,true)
-            if total > before && save_sphere(m.hi,m.lo,next) {
-                if !save_balance(at,m,total) {
-                    let _ = save_sphere(m.hi,m.lo,s)
-                    return false
-                }
+            if total > before {
+                if total > 2147483647u32 || !commit_pair(at,m,s,next,balance_bytes(at,m,total)) { return false }
                 buffer = total
             }
         }

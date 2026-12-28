@@ -96,15 +96,12 @@ priv fn run_rail(at: u64,m: Machine,c: Rules) needs { marrow.Save, marrow.WorldR
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return }
     let .Some(s) = load_sphere(m.hi,m.lo) else { return }
     let sky: bool = overworld(m.dim) && marrow.WorldRead.sees_sky(m.dim,m.x,m.y+2i32,m.z)
-    let before = b.clone()
     let completed: Option<Sphere> = rail_step(mut b,s,w,sky,c)
-    if !save_rail(at,b) { return }
     if completed is .Some(out) {
-        if !save_sphere(m.hi,m.lo,out) {
-            // Restore the paid progress, energy, cargo and previous launch tick together.
-            let _ = save_rail(at,before)
-        }
-    }
+        let n = rail_patch_len(b)
+        if n > 4096u64 || b[40] > rail_space_limit(b) { return }
+        let _ = commit_pair(at,m,s,out,b[0u64..64u64+n])
+    } else { let _ = save_rail(at,b) }
 }
 
 test "filter, dry runs, warmup, cooldown and actual beam launch" {

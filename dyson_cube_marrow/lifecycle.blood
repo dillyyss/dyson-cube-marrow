@@ -16,6 +16,7 @@ priv struct Machine {
 // when all existing offsets are occupied. Never renumber a saved rail or
 // receiver. Keep a full read within Marrow's single-response byte budget.
 priv fn directory_read(grow: bool) -> Option<Vec<u8>> needs { marrow.Save } {
+    if !recover_pair() { return .None }
     let buf = Vec.filled<u8>(5128u64,0u8)
     let size = marrow.Save.load_blob(DIRECTORY,mut buf.view_of_mut())
     if size == -1i64 {
@@ -106,6 +107,7 @@ priv fn install_machine(m: Machine,actor: u32,child: u32) -> bool needs { marrow
     let .Some((_,exists)) = record_read(m.hi,m.lo,1u32) else { return false }
     if exists && !catalog_add(0u8,m.hi,m.lo) { return false }
     if !exists && !save_sphere(m.hi,m.lo,empty_sphere()) { return false }
+    if !reset_angles(slot,m) { return false }
     if !m.receiver && !reset_rail(slot,m) { return false }
     if m.receiver && !save_balance(slot,m,0u32) { return false }
     encode_machine(mut data,slot,m)

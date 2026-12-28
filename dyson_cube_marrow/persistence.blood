@@ -21,11 +21,13 @@ priv fn record_read(hi: u64,lo: u64,kind: u32) -> Option<([u8; 40],bool)> needs 
     .Some((b,true))
 }
 pub fn load_sphere(hi: u64,lo: u64) -> Option<Sphere> needs { marrow.Save } {
+    if !recover_pair() { return .None }
     let .Some((b,_)) = record_read(hi,lo,1u32) else { return .None }
     .Some(Sphere { beams: wire.get_u32_le(b,24u64), sails: wire.get_u32_le(b,28u64),
         stored: wire.get_u32_le(b,32u64), consumed: wire.get_u32_le(b,36u64) })
 }
 pub fn save_sphere(hi: u64,lo: u64,s: Sphere) -> bool needs { marrow.Save } {
+    if !recover_pair() { return false }
     let .Some((b,_)) = record_read(hi,lo,1u32) else { return false }
     if !catalog_add(0u8,hi,lo) { return false }
     wire.put_u32_le(mut b,24u64,s.beams)

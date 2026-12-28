@@ -52,6 +52,7 @@ priv fn indexed_name(key: u64) -> Option<str> needs { marrow.Save } {
     .Some(name)
 }
 priv fn generate_index(c: Rules) needs { marrow.Save } {
+    if !recover_pair() { return }
     for page in 0u32..1024u32 {
         let .Some((b,count)) = catalog_page(page) else { return }
         for i in 0u64..count {

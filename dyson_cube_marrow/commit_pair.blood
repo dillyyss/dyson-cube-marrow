@@ -1,0 +1,168 @@
+namespace dyson_cube_marrow
+
+// One world-local intent at a time. Only Save calls occur between staging
+// and completion. Never replay a world drop or a player/third-party write.
+// The machine record is the commit point. Before it, discard the intent.
+// After it, install the absolute sphere values once, never an additive delta.
+priv const PAIR_KEY: u64 = 0x4443505041495201u64
+priv fn machine_digest(key: u64) -> Option<u64> needs { marrow.Save } {
+    let buf: [u8;4160] = [0u8;4160]
+    let n = marrow.Save.load_blob(key,mut buf)
+    if n == -1i64 { return .Some(0u64) }
+    if n < 48i64 || n > 4160i64 { return .None }
+    .Some(std.hash.xxh64(buf[0u64..n.to_u64()],key))
+}
+priv fn put_totals(mut b: [u8],i: u64,s: Sphere) {
+    wire.put_u32_le(mut b,i,s.beams)
+    wire.put_u32_le(mut b,i+4u64,s.sails)
+    wire.put_u32_le(mut b,i+8u64,s.stored)
+    wire.put_u32_le(mut b,i+12u64,s.consumed)
+}
+priv fn totals_match(record: [u8],intent: [u8],pos: u64) -> bool {
+    for i in 0u64..16u64 { if record[24u64+i] != intent[pos+i] { return false } }
+    true
+}
+priv fn clear_pair() -> bool needs { marrow.Save } { marrow.Save.save_blob(PAIR_KEY,[0u8]) }
+priv fn recover_pair() -> bool needs { marrow.Save } {
+    let b: [u8;88] = [0u8;88]
+    let n = marrow.Save.load_blob(PAIR_KEY,mut b)
+    if n == -1i64 || (n == 1i64 && b[0] == 0u8) { return true }
+    if n != 88i64 || wire.get_u64_le(b,0u64) != PAIR_KEY ||
+       wire.get_u64_le(b,80u64) != std.hash.xxh64(b[0u64..80u64],PAIR_KEY) { return false }
+    let hi = wire.get_u64_le(b,8u64)
+    let lo = wire.get_u64_le(b,16u64)
+    let key = wire.get_u64_le(b,24u64)
+    let .Some(actual) = machine_digest(key) else { return false }
+    let .Some((record,_)) = record_read(hi,lo,1u32) else { return false }
+    if actual == wire.get_u64_le(b,32u64) {
+        return totals_match(record,b,48u64) && clear_pair()
+    }
+    if actual != wire.get_u64_le(b,40u64) { return false }
+    if totals_match(record,b,64u64) { return clear_pair() }
+    if !totals_match(record,b,48u64) { return false }
+    for i in 0u64..16u64 { record[24u64+i] = b[64u64+i] }
+    marrow.Save.save_blob(record_key(hi,lo,1u32),record) && clear_pair()
+}
+priv fn stage_pair(at: u64,m: Machine,prior: Sphere,next: Sphere,bytes: [u8]) -> bool needs { marrow.Save } {
+    if !recover_pair() || bytes.len() < 48u64 || bytes.len() > 4160u64 { return false }
+    let key = if m.receiver { receiver_key(at) } else { rail_key(at) }
+    let offset = if m.receiver { 40u64 } else { 56u64 }
+    if bytes.len() < offset+8u64 || wire.get_u64_le(bytes,offset) != key ||
+        wire.get_u64_le(bytes,24u64) != m.hi || wire.get_u64_le(bytes,32u64) != m.lo { return false }
+    let .Some(before) = machine_digest(key) else { return false }
+    let after = std.hash.xxh64(bytes,key)
+    if before == after || after == 0u64 { return false }
+    let .Some((record,_)) = record_read(m.hi,m.lo,1u32) else { return false }
+    let b: [u8;88] = [0u8;88]
+    wire.put_u64_le(mut b,0u64,PAIR_KEY)
+    wire.put_u64_le(mut b,8u64,m.hi)
+    wire.put_u64_le(mut b,16u64,m.lo)
+    wire.put_u64_le(mut b,24u64,key)
+    wire.put_u64_le(mut b,32u64,before)
+    wire.put_u64_le(mut b,40u64,after)
+    put_totals(mut b,48u64,prior)
+    put_totals(mut b,64u64,next)
+    if !totals_match(record,b,48u64) || !catalog_add(0u8,m.hi,m.lo) { return false }
+    let checksum = std.hash.xxh64(b[0u64..80u64],PAIR_KEY)
+    wire.put_u64_le(mut b,80u64,checksum)
+    marrow.Save.save_blob(PAIR_KEY,b)
+}
+priv fn commit_pair(at: u64,m: Machine,prior: Sphere,next: Sphere,bytes: [u8]) -> bool needs { marrow.Save } {
+    if !stage_pair(at,m,prior,next,bytes) { return false }
+    let key = if m.receiver { receiver_key(at) } else { rail_key(at) }
+    if !marrow.Save.save_blob(key,bytes) {
+        let _ = recover_pair()
+        return false
+    }
+    recover_pair()
+}
+
+test "receiver recovery handles each write boundary and never repeats a settled debit" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m = Machine { dim:0i32,x:1i32,y:60i32,z:2i32,receiver:true,hi:8u64,lo:9u64 }
+    let old = Sphere { beams:2u32,sails:10u32,stored:200u32,consumed:0u32 }
+    let (next,n) = extract(old,70u32)
+    let bytes = balance_bytes(8u64,m,n)
+    provide { marrow.SimHost(sim) } {
+        assert save_sphere(m.hi,m.lo,old)
+        assert stage_pair(8u64,m,old,next,bytes)
+        assert recover_pair()
+        let .Some(a) = load_sphere(m.hi,m.lo) else { assert false; return }
+        assert a.stored == 200u32
+        assert stage_pair(8u64,m,old,next,bytes)
+        let intent: [u8;88] = [0u8;88]
+        assert marrow.Save.load_blob(PAIR_KEY,mut intent) == 88i64
+        assert save_balance(8u64,m,70u32)
+        // A directory lookup must settle prior work before a port sees the credit.
+        assert directory_read(false) is .Some(_)
+        let .Some(b) = load_sphere(m.hi,m.lo) else { assert false; return }
+        assert b.stored == 130u32 && b.consumed == 70u32
+        assert marrow.Save.save_blob(PAIR_KEY,intent)
+        assert recover_pair() && recover_pair()
+        let .Some(c) = load_sphere(m.hi,m.lo) else { assert false; return }
+        assert c.stored == 130u32 && c.consumed == 70u32
+    }
+}
+test "ejector recovery after reload applies a consumed batch exactly once" {
+    let first = marrow.sim_new()
+    defer { marrow.sim_close(move first) }
+    let m = Machine { dim:0i32,x:1i32,y:60i32,z:2i32,receiver:false,hi:8u64,lo:9u64 }
+    let intent: [u8;88] = [0u8;88]
+    let raw: [u8;64] = [0u8;64]
+    let index: [u8;1552] = [0u8;1552]
+    provide { marrow.SimHost(first) } {
+        assert reset_rail(8u64,m)
+        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        b[40] = 1u8
+        b[41] = 1u8
+        assert save_rail(8u64,b)
+        clear_rail_item(mut b)
+        b[2] = 29u8
+        let next = empty_sphere()
+        next.beams = 1u32
+        assert stage_pair(8u64,m,empty_sphere(),next,b[0u64..64u64])
+        assert save_rail(8u64,b)
+        assert marrow.Save.load_blob(PAIR_KEY,mut intent) == 88i64
+        assert marrow.Save.load_blob(rail_key(8u64),mut raw) == 64i64
+        assert marrow.Save.load_blob(catalog_key(0u32),mut index) == 1552i64
+    }
+    let second = marrow.sim_new()
+    defer { marrow.sim_close(move second) }
+    provide { marrow.SimHost(second) } {
+        assert marrow.Save.save_blob(catalog_key(0u32),index)
+        assert marrow.Save.save_blob(rail_key(8u64),raw)
+        assert marrow.Save.save_blob(PAIR_KEY,intent)
+        let .Some(s) = load_sphere(m.hi,m.lo) else { assert false; return }
+        assert s.beams == 1u32 && recover_pair()
+        let .Some(r) = read_rail(8u64,m) else { assert false; return }
+        assert r[40] == 0u8 && r[2] == 29u8
+    }
+}
+test "conflicting and corrupt intents do not overwrite newer machine or sphere data" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m = Machine { dim:0i32,x:1i32,y:60i32,z:2i32,receiver:true,hi:8u64,lo:9u64 }
+    provide { marrow.SimHost(sim) } {
+        let old = empty_sphere()
+        old.stored = 100u32
+        let (next,n) = extract(old,20u32)
+        assert save_sphere(m.hi,m.lo,old)
+        assert save_balance(8u64,m,0u32)
+        assert stage_pair(8u64,m,old,next,balance_bytes(8u64,m,n))
+        assert save_balance(8u64,m,21u32)
+        assert !recover_pair() && !save_sphere(m.hi,m.lo,next)
+        generate_index(defaults())
+        let .Some((record,_)) = record_read(m.hi,m.lo,1u32) else { assert false; return }
+        assert wire.get_u32_le(record,32u64) == 100u32
+        assert save_balance(8u64,m,n)
+        wire.put_u32_le(mut record,32u64,99u32)
+        assert marrow.Save.save_blob(record_key(m.hi,m.lo,1u32),record)
+        assert !recover_pair()
+        let intent: [u8;88] = [0u8;88]
+        assert marrow.Save.load_blob(PAIR_KEY,mut intent) == 88i64
+        intent[71] = intent[71] ^ 1u8
+        assert marrow.Save.save_blob(PAIR_KEY,intent) && !recover_pair()
+        assert marrow.Save.save_blob(PAIR_KEY,intent[0u64..65u64]) && !recover_pair()
+    }
+}

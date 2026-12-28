@@ -44,6 +44,33 @@ priv fn advance_pose(mut v: Motion,w: marrow.WorldInfo) {
     v.pitch = if w.rain > 0.2f32 { approach_angle(v.pitch,90.0f32) } else { pitch }
     v.yaw = yaw
 }
+// The upstream tiles save their current angles. Their targets are derived
+// afresh from the level clock before each step. Shape and packet state is transient.
+priv fn angle_key(at: u64) -> u64 { 0x444350414E474C00u64+at }
+priv fn write_angles(at: u64,m: Machine,pitch: f32,yaw: f32) -> bool needs { marrow.Save } {
+    if !(pitch >= 0.0f32 && pitch <= 360.0f32 && yaw >= 0.0f32 && yaw <= 180.0f32) { return false }
+    let b: [u8;56] = [0u8;56]
+    encode_machine(mut b,0u64,m)
+    wire.put_u32_le(mut b,40u64,pitch.to_bits())
+    wire.put_u32_le(mut b,44u64,yaw.to_bits())
+    wire.put_u64_le(mut b,48u64,angle_key(at))
+    marrow.Save.save_blob(angle_key(at),b)
+}
+priv fn reset_angles(at: u64,m: Machine) -> bool needs { marrow.Save } {
+    write_angles(at,m,if m.receiver { 270.0f32 } else { 90.0f32 },180.0f32)
+}
+priv fn saved_angles(at: u64,m: Machine) -> Option<(f32,f32)> needs { marrow.Save } {
+    let b: [u8;56] = [0u8;56]
+    let n = marrow.Save.load_blob(angle_key(at),mut b)
+    if n == -1i64 { return .Some((if m.receiver { 270.0f32 } else { 90.0f32 },180.0f32)) }
+    if n != 56i64 || wire.get_u64_le(b,48u64) != angle_key(at) || b[0] != (if m.receiver { 2u8 } else { 1u8 }) { return .None }
+    let owner = machine_at(b,0u64)
+    if owner.hi != m.hi || owner.lo != m.lo || owner.dim != m.dim || owner.x != m.x || owner.y != m.y || owner.z != m.z { return .None }
+    let pitch = std.f32.from_bits(wire.get_u32_le(b,40u64))
+    let yaw = std.f32.from_bits(wire.get_u32_le(b,44u64))
+    if !(pitch >= 0.0f32 && pitch <= 360.0f32 && yaw >= 0.0f32 && yaw <= 180.0f32) { return .None }
+    .Some((pitch,yaw))
+}
 priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.WorldWrite, marrow.Core, marrow.WorldRead, marrow.Net } {
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return }
     let .Some(lease) = marrow.state_claim_server<Scene>(|| new_scene()) else { return }
@@ -53,13 +80,16 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     let v: Motion = lease.value.slots.view_of()[i].clone()
     let fresh: bool = v.kind != kind || v.x != m.x || v.y != m.y || v.z != m.z || v.dim != m.dim
     if fresh {
-        v = Motion { kind:kind,dim:m.dim,x:m.x,y:m.y,z:m.z,pitch:if m.receiver { 270.0f32 } else { 90.0f32 },yaw:180.0f32,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32 }
+        let .Some((pitch,yaw)) = saved_angles(at,m) else { return }
+        v = Motion { kind:kind,dim:m.dim,x:m.x,y:m.y,z:m.z,pitch:pitch,yaw:yaw,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32 }
     }
-    let urgent = false
+    let old_pitch = v.pitch
+    let old_yaw = v.yaw
+    let urgent = m.receiver
     if !m.receiver {
         let .Some(record) = read_rail(at,m) else { return }
         let shot = wire.get_u64_le(record,48u64)
-        urgent = shot != v.shot || record[3] == 7u8 || v.charge == 7u8 || record[3] >= 35u8 || v.charge >= 35u8
+        urgent = shot != v.shot || record[3] != v.charge
         v.charge = record[3]
         v.shot = shot
     }
@@ -67,6 +97,9 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     if !v.shaped || now != v.stamp+1u64 { v.shaped = publish_shapes(m) }
     v.stamp = now
     if pose_clock(m.dim,w) is .Some(clock) { advance_pose(mut v,clock) }
+    if old_pitch != v.pitch || old_yaw != v.yaw {
+        if !write_angles(at,m,v.pitch,v.yaw) { return }
+    }
     let cells = lease.value.slots.view_of_mut(); cells[i] = v.clone()
     if !fresh && !urgent && (marrow.Core.tick()+i)%5u64 != 0u64 { return }
     let p: [u8; 43] = [0u8; 43]
@@ -210,7 +243,7 @@ priv fn in_render_range(v: Motion,cam: marrow.CameraPose) -> bool {
     let z = v.z.to_f64()+0.5f64-cam.z
     x*x+y*y+z*z < 4096.0f64
 }
-pub fn on_world_render_instanced() -> u32 needs { marrow.Ui, marrow.Core, marrow.WorldRead, marrow.Gpu, marrow.Assets } {
+pub fn on_world_render_instanced() -> u32 needs { marrow.Core, marrow.WorldRead, marrow.Gpu, marrow.Assets } {
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return 0u32 }
     defer marrow.state_release<Scene>(move lease)
     refresh_identity(mut lease.value,marrow.WorldRead.world_identity())
@@ -219,15 +252,19 @@ pub fn on_world_render_instanced() -> u32 needs { marrow.Ui, marrow.Core, marrow
     let epoch: u64 = marrow.WorldRead.appearance_epoch()
     if lease.value.epoch != epoch { release_parts(mut lease.value); lease.value.epoch = epoch }
     let count: u32 = 0u32
+    let clock: Option<marrow.WorldInfo> = .None
     for i in 0u64..lease.value.slots.len() {
         if lease.value.slots.view_of()[i].kind == 0u8 { continue }
         let v: Motion = lease.value.slots.view_of()[i].clone()
-        if !in_render_range(v,cam) { continue }
+        if v.dim != cam.dim || !in_render_range(v,cam) { continue }
         if !lease.value.parts_ready && marrow.Core.tick() >= lease.value.retry_parts {
             load_parts(mut lease.value)
             lease.value.retry_parts = marrow.Core.tick()+20u64
         }
-        if v.kind == 1u8 && (v.shot != 0u64 || v.charge > 35u8) { render_launch(mut lease.value,v) }
+        if v.kind == 1u8 {
+            if clock.is_none() { clock = marrow.WorldRead.world_info(cam.dim) }
+            if clock is .Some(w) { render_launch(mut lease.value,v,cam,w.game_time) }
+        }
         let (block,sky) = marrow.WorldRead.light_at(v.dim,v.x,v.y,v.z)
         let start: u64 = if v.kind == 1u8 { 0u64 } else { 2u64 }
         let end: u64 = if v.kind == 1u8 { 2u64 } else { 6u64 }
@@ -397,4 +434,53 @@ test "client poses sharing a directory hint remain independent and recycle expir
     v.x = 500i32
     receive_motion(mut scene,v,0u64)
     assert scene.slots.len() == 129u64 && scene.slots.view_of()[0].x == 500i32
+}
+
+test "saved angles survive state reload and never migrate across placement or ownership" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m = Machine { dim:0i32,x:1i32,y:60i32,z:2i32,receiver:false,hi:8u64,lo:9u64 }
+    provide { marrow.SimHost(sim) } {
+        let .Some((legacy,_)) = saved_angles(8u64,m) else { assert false; return }
+        assert legacy == 90.0f32
+        assert write_angles(8u64,m,47.25f32,86.0f32)
+        assert !write_angles(8u64,m,361.0f32,180.0f32)
+        let .Some((pitch,yaw)) = saved_angles(8u64,m) else { assert false; return }
+        assert pitch == 47.25f32 && yaw == 86.0f32
+        m.lo = 11u64
+        assert saved_angles(8u64,m).is_none()
+        m.receiver = true
+        assert reset_angles(8u64,m)
+        let .Some((start,_)) = saved_angles(8u64,m) else { assert false; return }
+        assert start == 270.0f32
+        assert write_angles(8u64,m,321.5f32,180.0f32)
+        let .Some((loaded,_)) = saved_angles(8u64,m) else { assert false; return }
+        assert loaded == 321.5f32
+        m.dim = 1i32
+        assert saved_angles(8u64,m).is_none()
+    }
+}
+test "world reload clears only transient cooldown and retains launch, ramp, cargo and angles" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m = Machine { dim:0i32,x:1i32,y:60i32,z:2i32,receiver:false,hi:8u64,lo:9u64 }
+    provide { marrow.SimHost(sim) } {
+        let .Some(buf) = directory_read(false) else { assert false; return }
+        encode_machine(mut buf.view_of_mut(),8u64,m)
+        assert marrow.Save.save_blob(DIRECTORY,buf.view_of())
+        assert reset_rail(8u64,m) && write_angles(8u64,m,49.0f32,86.0f32)
+        let .Some(rail) = read_rail(8u64,m) else { assert false; return }
+        rail[1] = 4u8
+        rail[2] = 22u8
+        rail[40] = 13u8
+        rail[41] = 2u8
+        wire.put_u64_le(mut rail,48u64,900u64)
+        assert save_rail(8u64,rail)
+        assert on_world_load()
+        let .Some(after) = read_rail(8u64,m) else { assert false; return }
+        rail[2] = 0u8
+        for i in 0u64..64u64 { assert rail[i] == after[i] }
+        let .Some((pitch,yaw)) = saved_angles(8u64,m) else { assert false; return }
+        assert pitch == 49.0f32 && yaw == 86.0f32
+    }
 }

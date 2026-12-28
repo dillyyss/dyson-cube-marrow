@@ -31,14 +31,14 @@ priv fn beam_age(now: i64,shot: u64) -> u64 {
     if now <= 0i64 || now.to_u64() <= shot { return 28u64 }
     std.num.min(28u64,now.to_u64()-shot)
 }
-priv fn render_launch(mut scene: Scene,v: Motion) needs { marrow.Core, marrow.WorldRead, marrow.Ui, marrow.Gpu, marrow.Assets } {
-    let .Some(w) = marrow.WorldRead.world_info(v.dim) else { return }
-    let age = beam_age(w.game_time,v.shot)
+priv fn render_launch(mut scene: Scene,v: Motion,cam: marrow.CameraPose,now: i64) needs { marrow.Core, marrow.Gpu, marrow.Assets } {
+    let age = beam_age(now,v.shot)
     if age >= 28u64 && v.charge <= 35u8 { return }
-    let .Some(dt) = marrow.Ui.delta_tracker() else { return }
-    let ticks = w.game_time.to_f32()+dt.game_time_partial_tick
+    // Ui.delta_tracker is scoped to HUD extraction. World effects use the
+    // same active-frame camera sample as the controller transform.
+    if cam.dim != v.dim || !(cam.partial_tick >= 0.0f32 && cam.partial_tick <= 1.0f32) { return }
+    let ticks = now.to_f32()+cam.partial_tick
     let seconds = ticks/20.0f32
-    let cam = marrow.Gpu.camera_pose()
     let (pos,q) = transform(1u64,v)
     let origin = vec((v.x.to_f64()-cam.x).to_f32()+pos.x,(v.y.to_f64()-cam.y).to_f32()+pos.y,(v.z.to_f64()-cam.z).to_f32()+pos.z)
     if age < 6u64 || v.charge > 35u8 {
@@ -56,6 +56,33 @@ priv fn render_launch(mut scene: Scene,v: Motion) needs { marrow.Core, marrow.Wo
     let _: bool = marrow.Gpu.vfx_draw(scene.beam,0u32,p,idx)
 }
 
+test "world launch uses the active camera time without a HUD frame and rejects cross-dimension poses" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let scene = new_scene()
+    scene.electric = marrow.GPU_MAT_VFX_ALPHA
+    scene.beam = marrow.GPU_MAT_VFX_ALPHA
+    scene.jitter = 1u64
+    let cam = marrow.camera_pose_empty()
+    cam.partial_tick = 0.5f32
+    let v = idle_motion()
+    v.kind = 1u8
+    provide { marrow.SimHost(sim) } {
+        render_launch(mut scene,v,cam,3i64)
+        render_launch(mut scene,v,cam,28i64)
+        v.charge = 119u8
+        render_launch(mut scene,v,cam,40i64)
+        cam.dim = 1i32
+        render_launch(mut scene,v,cam,41i64)
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        assert st.vfx.vfx_draws.len() == 3u64
+        assert st.vfx.vfx_draws[0].indices.len() == 672u64
+        assert st.vfx.vfx_draws[1].indices.len() == 12u64
+        assert wire.get_u32_le(st.vfx.vfx_draws[1].verts_24b.view_of(),12u64) == (3.5f32/20.0f32).to_bits()
+        assert wire.get_u32_le(st.vfx.vfx_draws[2].verts_24b.view_of(),12u64) == (40.5f32/20.0f32).to_bits()
+    })
+}
 test "halfway through launch both beam planes span 160 blocks at intensity 0.6" {
     let q = rotation(vec(1.0f32,0.0f32,0.0f32),0.0f32)
     let p = beam_vertices(vec(0.0f32,0.0f32,0.0f32),q,14u64,80.0f32)

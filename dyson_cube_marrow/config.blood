@@ -31,6 +31,9 @@ priv fn parse_rules(raw: [u8]) -> Option<Rules> {
 }
 pub fn on_world_load() -> bool needs { marrow.Core, marrow.Save, marrow.Files } {
     marrow.state_drop_server<Scene>()
+    if !recover_pair() {
+        marrow.Core.log(marrow.LogLevel.Warn,"Dyson Cube could not reconcile a pending machine update. Machine writes paused. Preserve the world save for inspection.")
+    }
     if directory_read(false) is .Some(original) {
         let copy = original.clone()
         let data = copy.view_of_mut()
@@ -39,6 +42,16 @@ pub fn on_world_load() -> bool needs { marrow.Core, marrow.Save, marrow.Files } 
             let at = 8u64+i*40u64
             if data[at] == 0u8 { continue }
             let m = machine_at(data,at)
+            // The ejector saves ramp and bar progress but cooldown is transient.
+            if !m.receiver && data[at+2u64] == 0u8 {
+                if read_rail(at,m) is .Some(saved) {
+                    if saved[2] != 0u8 {
+                        let rail = saved.clone()
+                        rail[2] = 0u8
+                        if !save_rail(at,rail) { return false }
+                    }
+                }
+            }
             if m.receiver && data[at+1u64] == 0u8 {
                 if balance(data,at) is .Some(amount) {
                     if save_balance(at,m,amount) {
