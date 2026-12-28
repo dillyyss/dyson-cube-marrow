@@ -198,19 +198,25 @@ priv fn bake_part(src: str) -> Option<mesh.Vertex32Builder> {
     let baked = mesh.bake_model(model,0i32,0i32,false) catch { _ => return .None }
     .Some(mesh.convert_baked_mesh_to_v32(baked,0u8,0u8))
 }
-priv fn load_parts(mut scene: Scene) needs { marrow.Gpu, marrow.Assets } {
+// The vanilla chunk model owns both stationary bases, even before a pose arrives.
+priv fn dynamic_part(i: u64) -> bool { i == 1u64 || (i >= 3u64 && i < 6u64) }
+priv fn load_parts(mut scene: Scene) needs { marrow.Gpu, marrow.Assets, marrow.Ui, marrow.Core } {
     let names: [str; 6] = ["em_railejector_base","em_railejector_gun","ray_receiver_base","ray_receiver_plate","ray_receiver_lens_stands","ray_receiver_lens"]
     let raw: [u8; 16384] = [0u8; 16384]
     for i in 0u64..6u64 {
-        if scene.meshes[i] != 0u32 { continue }
+        if !dynamic_part(i) || scene.meshes[i] != 0u32 { continue }
         let part: str = names[i]
-        let tex: str = if i == 0u64 { "em_railejector_controller" } else if i == 4u64 { "ray_receiver_lens" } else { part }
+        let tex: str = if i == 4u64 { "ray_receiver_lens" } else { part }
         let path: u64 = prim.id_hash_full("assets/dysoncubeproject/models/block/${part}.json")
         let n: i64 = marrow.Assets.read_asset(path,mut raw)
         if n <= 0i64 || n > 16384i64 { continue }
         let src: str = std.text.from_utf8_slice(raw[0u64..n.to_u64()]) catch { _ => continue }
         let .Some(b) = bake_part(src) else { continue }
-        let texture: u32 = marrow.Gpu.texture_from_sprite(prim.id_hash_full("assets/dysoncubeproject/textures/block/${tex}.png"),0u32)
+        let sprite = prim.id_hash_full("assets/dysoncubeproject/textures/block/${tex}.png")
+        let texture = marrow.Gpu.texture_from_sprite(sprite,0u32)
+        if texture == 0u32 && marrow.Ui.sprite_require("dysoncubeproject:textures/block/${tex}.png") {
+            texture = marrow.Gpu.texture_from_sprite(sprite,0u32)
+        }
         if texture == 0u32 { continue }
         let id: u32 = marrow.Gpu.mesh_upload_v32(path,b.verts.view_of(),b.indices.view_of(),0u32)
         if id == 0u32 || !marrow.Gpu.mesh_set_texture(id,texture) {
@@ -223,7 +229,13 @@ priv fn load_parts(mut scene: Scene) needs { marrow.Gpu, marrow.Assets } {
     }
     scene.parts_ready = true
     for i in 0u64..6u64 {
-        if scene.meshes[i] == 0u32 { scene.parts_ready = false; break }
+        if dynamic_part(i) && scene.meshes[i] == 0u32 {
+            scene.parts_ready = false
+            if scene.retry_parts == 0u64 {
+                let missing = names[i]
+                marrow.Core.log(marrow.LogLevel.Warn,"Dyson Cube could not load ${missing}. Retrying the animated model.")
+            }
+        }
     }
 }
 priv fn release_parts(mut scene: Scene) needs { marrow.Gpu } {
@@ -243,7 +255,7 @@ priv fn in_render_range(v: Motion,cam: marrow.CameraPose) -> bool {
     let z = v.z.to_f64()+0.5f64-cam.z
     x*x+y*y+z*z < 4096.0f64
 }
-pub fn on_world_render_instanced() -> u32 needs { marrow.Core, marrow.WorldRead, marrow.Gpu, marrow.Assets } {
+pub fn on_world_render_instanced() -> u32 needs { marrow.Core, marrow.WorldRead, marrow.Gpu, marrow.Assets, marrow.Ui } {
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return 0u32 }
     defer marrow.state_release<Scene>(move lease)
     refresh_identity(mut lease.value,marrow.WorldRead.world_identity())
@@ -269,7 +281,7 @@ pub fn on_world_render_instanced() -> u32 needs { marrow.Core, marrow.WorldRead,
         let start: u64 = if v.kind == 1u8 { 0u64 } else { 2u64 }
         let end: u64 = if v.kind == 1u8 { 2u64 } else { 6u64 }
         for k in start..end {
-            if lease.value.meshes[k] == 0u32 { continue }
+            if !dynamic_part(k) || lease.value.meshes[k] == 0u32 { continue }
             let (pos,q) = transform(k,v)
             let instance: marrow.MeshInstance = marrow.MeshInstance {
                 rel_pos_sx:[(v.x.to_f64()-cam.x).to_f32()+pos.x,(v.y.to_f64()-cam.y).to_f32()+pos.y,(v.z.to_f64()-cam.z).to_f32()+pos.z,1.0f32],
@@ -281,6 +293,11 @@ pub fn on_world_render_instanced() -> u32 needs { marrow.Core, marrow.WorldRead,
         }
     }
     count
+}
+test "stationary controller bases never duplicate animated machine draws" {
+    assert !dynamic_part(0u64) && !dynamic_part(2u64)
+    assert dynamic_part(1u64) && dynamic_part(3u64) && dynamic_part(4u64) && dynamic_part(5u64)
+    assert !dynamic_part(6u64)
 }
 test "gun rain tracking, receiver mount and lens pivot" {
     let v: Motion = idle_motion()

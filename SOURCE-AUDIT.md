@@ -16,7 +16,7 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | MultiblockStructureBlockEntity | lifecycle, menu, ports | Committed child and controller removals invalidate menus and ports before loaded cleanup, including same-state replacement. Break overlay forwarding remains open. |
 | RayReceiverBlockEntity | power, tracking, ports, sound | Sky, rain, migrated FE balances, partial output refunds, tracking and client timing. Custom dimensions and transfer failure handling remain open. |
 | ClientSetup | render, preview, screen | Client hooks. Resource reload and host timing require comparison. |
-| DCPExtraModels | render, pending-models | Six parts. Projectile model needs block/cannon, absent in both source and release. |
+| DCPExtraModels | render, pending-models | Two original controller bases rendered through blockstates and four instanced parts. Projectile model needs block/cannon, absent in both source and release. |
 | DCPRenderTypes | preview, launch | Alpha blending, double-sided geometry and color writes. Check live reverse depth and sorting. |
 | DCPShaders | shaders, Compile-Shaders.cjs | Hologram, beam and electric stages. Solar overlay intentionally omitted. |
 | DysonProgressGuiAddon | screen | Information rows and beam warning. Check alignment and text tint. |
@@ -58,7 +58,7 @@ Generation follows signed Java multiplication and refill. Negative balances cann
 
 #### Local validation and remaining differences
 
-The isolated Windows build uses [Marrow 0.3.19](https://github.com/MarrowMC/marrow/releases/tag/v0.3.19), Blood 0.0.25 and Minecraft 26.4.1. The 104 automated checks include 98 core checks and six model checks. Simulator coverage includes simultaneous cursor and cargo patches over 12 KB each, cache invalidation, creative cloning and survival refusal, a partial player transfer and reversal calculation, custom stack limits, command demotion, delayed poses, signed capacity, charge timing and per-item launch order. The simulator does not test GPU pixels or process crashes.
+The isolated Windows build uses [Marrow 0.3.19](https://github.com/MarrowMC/marrow/releases/tag/v0.3.19), Blood 0.0.25 and Minecraft 26.4.1. The 105 automated checks include 99 core checks and six model checks. Simulator coverage includes simultaneous cursor and cargo patches over 12 KB each, cache invalidation, creative cloning and survival refusal, a partial player transfer and reversal calculation, custom stack limits, command demotion, delayed poses, signed capacity, charge timing and per-item launch order. The simulator does not test GPU pixels or process crashes.
 
 - The [host serializer](https://github.com/MarrowMC/marrow/blob/v0.3.19/host/src/mc264/java/com/marrow/mc264/Mc264StackSerializer.java) encodes max_stack_size as tagged big-endian NBT. Empty, malformed, removed or out-of-range overrides are refused. Component patches over 16,384 bytes remain a local limit. The six unlock criteria use the native 26.4.1 recipes field.
 - Player inventory writes, external FE transfers, drops and Save writes do not share a transaction. Net movement is reconciled on partial quick moves and cursor clicks. Failed recovery writes or interruption between commits still need fault testing.

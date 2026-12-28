@@ -1,5 +1,3 @@
 {
-  "textures": {
-    "particle": "dysoncubeproject:block/particle"
-  }
+  "parent": "dysoncubeproject:block/em_railejector_base"
 }

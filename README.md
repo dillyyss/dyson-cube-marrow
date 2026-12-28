@@ -2,11 +2,13 @@
 
 Unofficial alpha port in Blood for Minecraft 26.4.1, Marrow 0.3.19 and Blood 0.0.25. Based on [Innovative Online Industries, Dyson Cube Project 1.0.5](https://github.com/InnovativeOnlineIndustries/Dyson-Cube-Project/tree/13c01e04e324ad08d430a280e045f1399b499e6b) for NeoForge 1.21.1. The original MIT notice is in LICENSE.
 
-## 0.0.1 alpha
+## 0.0.2 alpha
+
+Both controllers now use their original base models in the chunk renderer. The animated renderer handles the gun, plate, stands and lens separately. It requests missing textures and retries incomplete uploads every 20 ticks. Check both machines after placement and world reload on the launcher.
 
 This is an incomplete development release. It has passed automated simulator and packaging checks. It has not been verified in Minecraft. Use a disposable world or a backed-up copy. Save migration is not reversible with an older build.
 
-Use matching builds on the client and server. The standalone Windows x86-64 clot targets Minecraft 26.4.1 and Marrow 0.3.17. Blood 0.0.25 is needed for source builds. The source and asset layers are for Marrow tooling. Do not load those archives as additional mods.
+Use matching builds on the client and server. The standalone Windows x86-64 clot targets Minecraft 26.4.1 and Marrow 0.3.19. Blood 0.0.25 is needed for source builds. The source and asset layers are for Marrow tooling. Do not load those archives as additional mods.
 
 The sun overlay is intentionally excluded. The projectile texture is missing upstream. Expect differences in machine cargo metadata, custom dimensions, random effects, inventory edge cases and visual details. See [attribution and license exceptions](dyson_cube_marrow/NOTICE.txt).
 
@@ -25,7 +27,7 @@ Estimated standalone implementation is **96.25/100**. Each of the ten areas belo
 | Receiver | 9.5 | Overworld daylight, verified transparent column, weather, recoverable sphere-to-receiver transfers, reserved downward output and partial refunds and extractable bottom port | Custom dimension clocks and interruption during external FE delivery |
 | Inventory and menu | 9.75 | Original 176×184 atlas, information panel, energy/progress, inventory display, vanilla item hover tooltips, Shift-click quick move, left/right split, plain and bounded component stack swaps and double-click collection, drag, centered translated titles, creative Pick Block, mapped hotbar and offhand swaps, cursor recovery and subscription buttons | Large or redacted patches, locale-specific separators and precise tint/hover details |
 | Multiplayer | 9.75 | Session generation, sender identity, reach, loaded raycast, permissions, owner check, bounded requests, tick-driven replies, generation-aware cursor recovery and targeted viewer closure, per-open reply tokens and four-tick sphere updates | Initial pose delay when a client joins between updates |
-| Machine rendering | 9.75 | Six original JSON parts baked through mesh, saved angles, world-frame interpolation, pivot transforms, rain tracking, packed light and chunk-tracked poses with two-box placement hologram, charge arcs, launch beam and shock rings | Exact level random stream unavailable |
+| Machine rendering | 9.75 | Two static bases and four instanced parts, saved angles, world-frame interpolation, pivot transforms, rain tracking, packed light and chunk-tracked poses with two-box placement hologram, charge arcs, launch beam and shock rings | Exact level random stream unavailable |
 | Audio and advancements | 10 | Two sound registrations, client-timed positional cues, recipe unlocks, root and six explicit-subscription milestones every 200 overworld ticks | Verify live resource reload behavior |
 | Operator commands | 9 | Level-four set/add for beams and panels, signed deltas, quoted IDs and indexed UUID and named suggestions | Operator feedback broadcast and host suggestion limits |
 
@@ -46,7 +48,7 @@ Estimated standalone implementation is **96.25/100**. Each of the ten areas belo
 
 ## Local development after 0.0.1
 
-Use matching development builds on both endpoints. The local script uses build/tools319/unpacked for the SDK and runtime and reuses Blood 0.0.25 in build/tools317/blood/bin. It writes build/dyson-dev319.clot. The public 0.0.1 release is unchanged.
+Use matching development builds on both endpoints. The local script uses build/tools319/unpacked for the SDK and runtime and reuses Blood 0.0.25 in build/tools317/blood/bin. It writes build/dyson-dev319.clot. The registry builds its own platform binaries from the source and asset layers.
 
 Back up your world before trying the development build. The first 128 directory records retain their offsets. When all slots are occupied, placement appends another 128 records within the SDK save payload limit. An extended directory cannot be opened by the alpha. The client uses visible controller coordinates to distinguish tracking updates with the same slot hint.
 
@@ -79,6 +81,6 @@ The original Dyson code and assets retain their MIT attribution in LICENSE. The 
 
 ### Local 0.3.19 checkpoint
 
-Menu v8 and pose_v4 require matching development builds on both endpoints. Keep a world backup before opening the development save. The previous version cannot load stacks with explicit size overrides. Bit 6 flags ejector metadata after any cursor patch with a trailing two-byte cargo length. Each patch is limited to 4096 bytes. The server rejects lossy exports and unsupported overrides. Test named cargo through split, merge, disconnect, reload and teardown before live use.
+Menu v8 and pose_v4 require matching development builds on both endpoints. Keep a world backup before opening the development save. The previous version cannot load stacks with explicit size overrides. Bit 6 flags ejector metadata after any cursor patch with a trailing two-byte cargo length. Each patch is limited to 16,384 bytes. The server rejects lossy exports and unsupported overrides. Test named cargo through split, merge, disconnect, reload and teardown before live use.
 
-Generation follows signed Java multiplication and refill. Negative balances cannot supply energy. This deliberately avoids reproducing negative transfers. The absent upstream projectile texture is excluded from scoring. No live verification or new publication.
+Generation follows signed Java multiplication and refill. Negative balances cannot supply energy. This deliberately avoids reproducing negative transfers. The absent upstream projectile texture is excluded from scoring. In-world verification is pending.
