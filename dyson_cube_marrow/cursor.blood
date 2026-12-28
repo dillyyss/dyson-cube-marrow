@@ -60,18 +60,20 @@ priv fn cursor_click(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40]) -
     cursor_move(id,m,at,gen,op,old,99i64,false)
 }
 priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],limit: i64,collect: bool) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
-    if op < 40u8 || op > 113u8 || gen == 0u32 { return false }
+    let copying = op >= 163u8 && op <= 199u8
+    if (!copying && (op < 40u8 || op > 113u8)) || gen == 0u32 { return false }
     if old[24] != 0u8 && wire.get_u32_le(old,28u64) != gen { return false }
     let .Some(v) = marrow.WorldRead.player_vitals(id) else { return false }
     if v.game_mode == marrow.GAME_MODE_SPECTATOR { return false }
-    let slot = (op-40u8)%37u8
+    if copying && (v.game_mode != marrow.GAME_MODE_CREATIVE || old[24] != 0u8 || collect) { return false }
+    let slot = if copying { op-163u8 } else { (op-40u8)%37u8 }
     let count: u8 = 0u8
     let kind: u8 = 0u8
     let .Some(carried) = restore_meta(old) else { return false }
     let meta = carried
     let incoming: u64 = 0u64
     let capacity: u8 = 64u8
-    let rail: [u8; 4160] = [0u8; 4160]
+    let rail: [u8; 16448] = [0u8; 16448]
     if slot == 0u8 {
         if m.receiver || (old[24] != 0u8 && held_rail_kind(old) == 0u8) { return false }
         let .Some(b) = read_rail(at,m) else { return false }
@@ -106,6 +108,20 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
             } else if stack.amount > 64i64 { return false }
             count = stack.amount.to_u8()
         }
+    }
+    // Vanilla CLONE takes its item and maximum entirely from the server slot.
+    // Never accept a supplied stack, count or component patch from the client.
+    if copying {
+        if kind == 0u8 || count == 0u8 || capacity < count || capacity > 99u8 { return false }
+        let clone_stack = old.clone()
+        clone_stack[24] = capacity
+        clone_stack[25] = kind
+        clone_stack[26] = if kind == 5u8 { capacity } else { 0u8 }
+        clone_stack[27] = if meta == 0u32 { 0u8 } else { 1u8 }
+        wire.put_u32_le(mut clone_stack,28u64,gen)
+        wire.put_u64_le(mut clone_stack,32u64,incoming)
+        if meta != 0u32 && !stage_patch(clone_stack,meta) { return false }
+        return held_write(clone_stack)
     }
     let max = held_max(old)
     let different = (if slot == 0u8 { !matches_rail(rail,carried) } else { !equivalent_meta(meta.to_u64(),carried) }) || kind != old[25] || (kind == 5u8 && incoming != held_hash(old))
@@ -289,7 +305,7 @@ test "drag divides across player and machine, retaining the remainder" {
     }
 }
 
-priv fn swap_cursor(id: u32,slot: u8,at: u64,held: [u8; 40],rail: [u8; 4160],kind: u8,count: u8,incoming: u64,capacity: u8,meta: u32,carried: u32) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
+priv fn swap_cursor(id: u32,slot: u8,at: u64,held: [u8; 40],rail: [u8; 16448],kind: u8,count: u8,incoming: u64,capacity: u8,meta: u32,carried: u32) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
     let next = held.clone()
     next[24] = count
     next[25] = kind

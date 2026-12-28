@@ -4,15 +4,15 @@ namespace dyson_cube_marrow
 // callback cannot be overwritten by another machine's directory flush.
 priv fn rail_key(at: u64) -> u64 { 0x4443505241494C00u64+at }
 priv fn reset_rail(at: u64,m: Machine) -> bool needs { marrow.Save } {
-    let b: [u8; 4160] = [0u8; 4160]
+    let b: [u8; 16448] = [0u8; 16448]
     encode_machine(mut b,0u64,m)
     wire.put_u64_le(mut b,56u64,rail_key(at))
     save_rail(at,b)
 }
-priv fn read_rail(at: u64,m: Machine) -> Option<[u8; 4160]> needs { marrow.Save } {
-    let b: [u8; 4160] = [0u8; 4160]
+priv fn read_rail(at: u64,m: Machine) -> Option<[u8; 16448]> needs { marrow.Save } {
+    let b: [u8; 16448] = [0u8; 16448]
     let size = marrow.Save.load_blob(rail_key(at),mut b)
-    if size < 64i64 || size > 4160i64 || wire.get_u64_le(b,56u64) != rail_key(at) { return .None }
+    if size < 64i64 || size > 16448i64 || wire.get_u64_le(b,56u64) != rail_key(at) { return .None }
     let n = rail_patch_len(b)
     if size.to_u64() != 64u64+n { return .None }
     if n != 0u64 {
@@ -99,13 +99,13 @@ priv fn run_rail(at: u64,m: Machine,c: Rules) needs { marrow.Save, marrow.WorldR
     let completed: Option<Sphere> = rail_step(mut b,s,w,sky,c)
     if completed is .Some(out) {
         let n = rail_patch_len(b)
-        if n > 4096u64 || b[40] > rail_space_limit(b) { return }
+        if n > 16384u64 || b[40] > rail_space_limit(b) { return }
         let _ = commit_pair(at,m,s,out,b[0u64..64u64+n])
     } else { let _ = save_rail(at,b) }
 }
 
 test "filter, dry runs, warmup, cooldown and actual beam launch" {
-    let b: [u8; 4160] = [0u8; 4160]
+    let b: [u8; 16448] = [0u8; 16448]
     let r: marrow.PortIoRequest = marrow.port_io_request_empty()
     r.op = marrow.PORT_IO_OP_INSERT
     r.amount = 1i64
@@ -255,7 +255,7 @@ test "failed sphere update restores launch cargo, charge, energy and timing" {
         assert marrow.Save.save_blob(catalog_key(0u32),[1u8])
         run_rail(8u64,m,defaults())
         let .Some(after) = read_rail(8u64,m) else { assert false; return }
-        for i in 0u64..4160u64 { assert after[i] == b[i] }
+        for i in 0u64..16448u64 { assert after[i] == b[i] }
         assert marrow.Save.save_blob(catalog_key(0u32),saved)
         run_rail(8u64,m,defaults())
         let .Some(done) = read_rail(8u64,m) else { assert false; return }
@@ -266,7 +266,7 @@ test "failed sphere update restores launch cargo, charge, energy and timing" {
 }
 
 test "ejector extraction cannot drain power, mismatched cargo or another slot" {
-    let b: [u8; 4160] = [0u8; 4160]
+    let b: [u8; 16448] = [0u8; 16448]
     b[40] = 17u8
     b[41] = 3u8
     wire.put_u32_le(mut b,20u64,7000u32)

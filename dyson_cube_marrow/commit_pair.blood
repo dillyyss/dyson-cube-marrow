@@ -6,10 +6,10 @@ namespace dyson_cube_marrow
 // After it, install the absolute sphere values once, never an additive delta.
 priv const PAIR_KEY: u64 = 0x4443505041495201u64
 priv fn machine_digest(key: u64) -> Option<u64> needs { marrow.Save } {
-    let buf: [u8;4160] = [0u8;4160]
+    let buf: [u8;16448] = [0u8;16448]
     let n = marrow.Save.load_blob(key,mut buf)
     if n == -1i64 { return .Some(0u64) }
-    if n < 48i64 || n > 4160i64 { return .None }
+    if n < 48i64 || n > 16448i64 { return .None }
     .Some(std.hash.xxh64(buf[0u64..n.to_u64()],key))
 }
 priv fn put_totals(mut b: [u8],i: u64,s: Sphere) {
@@ -44,7 +44,7 @@ priv fn recover_pair() -> bool needs { marrow.Save } {
     marrow.Save.save_blob(record_key(hi,lo,1u32),record) && clear_pair()
 }
 priv fn stage_pair(at: u64,m: Machine,prior: Sphere,next: Sphere,bytes: [u8]) -> bool needs { marrow.Save } {
-    if !recover_pair() || bytes.len() < 48u64 || bytes.len() > 4160u64 { return false }
+    if !recover_pair() || bytes.len() < 48u64 || bytes.len() > 16448u64 { return false }
     let key = if m.receiver { receiver_key(at) } else { rail_key(at) }
     let offset = if m.receiver { 40u64 } else { 56u64 }
     if bytes.len() < offset+8u64 || wire.get_u64_le(bytes,offset) != key ||

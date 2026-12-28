@@ -7,7 +7,7 @@ priv fn reverse_slot(i: u16) -> u16 {
 }
 // A failed transfer can still have moved items. An attempted reversal can
 // also be partial. Reconcile the other record against the net player delta.
-priv fn settle_rail(at: u64,old: [u8;4160],updated: [u8;4160],net: i64) -> bool needs { marrow.Save } {
+priv fn settle_rail(at: u64,old: [u8;16448],updated: [u8;16448],net: i64) -> bool needs { marrow.Save } {
     if net == 0i64 { return save_rail(at,old) }
     let planned = old[40].to_i64()-updated[40].to_i64()
     if net < std.num.min(0i64,planned) || net > std.num.max(0i64,planned) { return false }
@@ -16,7 +16,7 @@ priv fn settle_rail(at: u64,old: [u8;4160],updated: [u8;4160],net: i64) -> bool 
     if actual[40] == 0u8 { clear_rail_item(mut actual) }
     save_rail(at,actual)
 }
-priv fn write_pair(sender: u32,slot: u16,hash: u64,meta: u32,delta: i64,at: u64,old: [u8;4160],updated: [u8;4160]) -> bool needs { marrow.Save, marrow.WorldWrite } {
+priv fn write_pair(sender: u32,slot: u16,hash: u64,meta: u32,delta: i64,at: u64,old: [u8;16448],updated: [u8;16448]) -> bool needs { marrow.Save, marrow.WorldWrite } {
     let probe = marrow.WorldWrite.player_inventory_transfer(sender,slot,hash,meta,delta,0u16,true)
     if probe.moved != delta || delta == 0i64 { return false }
     if !save_rail(at,updated) { return false }
@@ -129,7 +129,7 @@ test "quick move enforces slot bounds and reverse Titanium order" {
 }
 
 priv fn extended_action(op: u8) -> bool {
-    op == 114u8 || op == 115u8 || (op >= 153u8 && op <= 162u8)
+    op == 114u8 || op == 115u8 || (op >= 153u8 && op <= 163u8)
 }
 
 // Move an entire server-observed stack, reversing any short transfer.
