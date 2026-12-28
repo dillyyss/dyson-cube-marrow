@@ -18,7 +18,7 @@ priv fn read_rail(at: u64,m: Machine) -> Option<[u8; 4160]> needs { marrow.Save 
     if n != 0u64 {
         if b[40] == 0u8 || n <= 12u64 { return .None }
         let patch = b[64u64..64u64+n]
-        if std.hash.xxh64(patch,0u64).to_u32() != wire.get_u32_le(b,44u64) || !cargo_patch_supported(patch) { return .None }
+        if std.hash.xxh64(patch,0u64).to_u32() != wire.get_u32_le(b,44u64) || b[40] > patch_stack_limit(patch) { return .None }
     }
     let v: Machine = machine_at(b,0u64)
     if b[0] != 1u8 || v.dim != m.dim || v.x != m.x || v.y != m.y || v.z != m.z || v.hi != m.hi || v.lo != m.lo { return .None }

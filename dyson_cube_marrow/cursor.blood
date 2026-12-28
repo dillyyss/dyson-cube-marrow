@@ -77,6 +77,7 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
         let .Some(b) = read_rail(at,m) else { return false }
         rail = b
         count = rail[40]
+        capacity = rail_item_max(rail)
         kind = rail[41]
         if count != 0u8 {
             let .Some(stored) = rail_meta(rail) else { return false }
@@ -117,9 +118,10 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
     if collect { delta = -std.num.min(count.to_i64(),max.to_i64()-old[24].to_i64()) }
     else if old[24] == 0u8 { delta = click_delta(0u8,count,op >= 77u8) }
     else {
-        if count >= max { return false }
+        let room_limit = if slot == 0u8 { std.num.min(max,64u8) } else { max }
+        if count >= room_limit { return false }
         let desired = if op >= 77u8 { 1i64 } else { old[24].to_i64() }
-        delta = std.num.min(limit,std.num.min(desired,max.to_i64()-count.to_i64()))
+        delta = std.num.min(limit,std.num.min(desired,room_limit.to_i64()-count.to_i64()))
     }
     if delta == 0i64 { return false }
     let item = if kind == 0u8 { old[25] } else { kind }
@@ -146,7 +148,12 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
         let result = marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,hash,meta,delta,0u16,false)
         applied = result.moved == delta
         if !applied && result.moved != 0i64 {
-            let _ = marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,hash,meta,-result.moved,0u16,false)
+            let undo = marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,hash,meta,-result.moved,0u16,false)
+            let net = result.moved+undo.moved
+            if net != 0i64 {
+                let _ = settle_cursor(old,next,net)
+                return false
+            }
         }
     }
     if !applied {
@@ -155,10 +162,39 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
     }
     if delta < 0i64 && !held_write(next) {
         if slot == 0u8 { let _ = save_rail(at,rail) }
-        else { let _ = marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,hash,meta,-delta,0u16,false) }
+        else {
+            let undo = marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,hash,meta,-delta,0u16,false)
+            if undo.moved != -delta { let _ = settle_cursor(old,next,delta+undo.moved) }
+        }
         return false
     }
     true
+}
+priv fn settle_cursor(old: [u8;40],next: [u8;40],net: i64) -> bool needs { marrow.Save } {
+    let planned = old[24].to_i64()-next[24].to_i64()
+    if net < std.num.min(0i64,planned) || net > std.num.max(0i64,planned) { return false }
+    if net == planned { return held_write(next) }
+    if net == 0i64 { return held_write(old) }
+    let actual = if net < 0i64 { next.clone() } else { old.clone() }
+    actual[24] = (old[24].to_i64()-net).to_u8()
+    held_write(actual)
+}
+test "cursor settlement retains the occupied side identity on partial movement" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        let .Some(empty) = held_read(1u64,2u64) else { assert false; return }
+        let full = empty.clone()
+        full[24] = 9u8
+        full[25] = 4u8
+        assert settle_cursor(empty,full,-6i64)
+        let .Some(a) = held_read(1u64,2u64) else { assert false; return }
+        assert a[24] == 6u8 && a[25] == 4u8
+        assert settle_cursor(a,empty,2i64)
+        assert !settle_cursor(a,empty,7i64)
+        let .Some(b) = held_read(1u64,2u64) else { assert false; return }
+        assert b[24] == 4u8 && b[25] == 4u8
+    }
 }
 test "right split, deposit one, stale session and close recovery" {
     let sim = marrow.sim_new()
@@ -207,7 +243,7 @@ priv fn drag_slots(id: u32,m: Machine,at: u64,gen: u32,held: [u8; 40],mask: u64,
         if i == 0u64 {
             if m.receiver || held_rail_kind(held) == 0u8 { continue }
             let .Some(b) = read_rail(at,m) else { return }
-            if b[40] >= 64u8 || (b[41] != 0u8 && (b[41] != held_rail_kind(held) || !matches_rail(b,meta))) { continue }
+            if b[40] >= std.num.min(held_max(held),64u8) || (b[41] != 0u8 && (b[41] != held_rail_kind(held) || !matches_rail(b,meta))) { continue }
         } else {
             let s = marrow.WorldRead.player_slot_get(id,i.to_u16()-1u16)
             if !marrow.stack_handle_is_empty(s) && (!equivalent_meta(s.aux_val,meta) || s.amount >= held_max(held).to_i64() || s.key.bits != held_hash(held)) { continue }

@@ -13,7 +13,7 @@
     },
     "has_the_recipe": {
       "conditions": {
-        "recipe": "dysoncubeproject:em_railejector_controller"
+        "recipes": "dysoncubeproject:em_railejector_controller"
       },
       "trigger": "minecraft:recipe_unlocked"
     }

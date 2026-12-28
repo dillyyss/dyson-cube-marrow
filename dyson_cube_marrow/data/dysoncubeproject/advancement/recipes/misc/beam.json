@@ -13,7 +13,7 @@
     },
     "has_the_recipe": {
       "conditions": {
-        "recipe": "dysoncubeproject:beam"
+        "recipes": "dysoncubeproject:beam"
       },
       "trigger": "minecraft:recipe_unlocked"
     }

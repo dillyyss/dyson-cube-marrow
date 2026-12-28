@@ -69,7 +69,8 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     if pose_clock(m.dim,w) is .Some(clock) { advance_pose(mut v,clock) }
     let cells = lease.value.slots.view_of_mut(); cells[i] = v.clone()
     if !fresh && !urgent && (marrow.Core.tick()+i)%5u64 != 0u64 { return }
-    let p: [u8; 35] = [0u8; 35]
+    let p: [u8; 43] = [0u8; 43]
+    wire.put_u64_le(mut p,35u64,now)
     p[34] = v.charge
     p[0] = kind
     p[1] = (i%128u64).to_u8()
@@ -80,7 +81,7 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     wire.put_u32_le(mut p,18u64,v.pitch.to_bits())
     wire.put_u32_le(mut p,22u64,v.yaw.to_bits())
     wire.put_u64_le(mut p,26u64,v.shot)
-    let _: bool = marrow.Net.send_tracking(m.dim,m.x >> 4i32,m.z >> 4i32,prim.id_hash_full("dysoncubeproject:pose_v3"),p)
+    let _: bool = marrow.Net.send_tracking(m.dim,m.x >> 4i32,m.z >> 4i32,prim.id_hash_full("dysoncubeproject:pose_v4"),p)
 }
 priv fn visible_machine(v: Motion,dim: i32) -> bool needs { marrow.WorldRead } {
     if v.kind == 0u8 || v.dim != dim || !marrow.WorldRead.is_loaded(dim,v.x >> 4i32,v.z >> 4i32) { return false }
@@ -100,6 +101,8 @@ priv fn receive_motion(mut scene: Scene,v: Motion,hint: u64) {
         if old.kind == 0u8 {
             if empty == n { empty = i }
         } else if old.dim == v.dim && old.x == v.x && old.y == v.y && old.z == v.z {
+            // A delayed pose must not rewind charge, refresh expiry or replay a sound.
+            if old.stamp >= v.stamp { return }
             let cells = scene.slots.view_of_mut(); cells[i] = v.clone()
             return
         }
@@ -123,12 +126,12 @@ priv fn client_motion() needs { marrow.Ui, marrow.Core, marrow.WorldRead, marrow
         else if clock is .Some(w) { advance_pose(mut v,w) }
         let cells = lease.value.slots.view_of_mut(); cells[i] = v
     }
-    let p: [u8; 36] = [0u8; 36]
+    let p: [u8; 44] = [0u8; 44]
     for j in 0u32..128u32 {
-        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:pose_v3"),mut p) else { break }
-        if n != 35u32 || p[34] >= 120u8 || p[1] >= 128u8 || (p[0] != 1u8 && p[0] != 2u8) { continue }
+        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:pose_v4"),mut p) else { break }
+        if n != 43u32 || p[34] >= 120u8 || p[1] >= 128u8 || (p[0] != 1u8 && p[0] != 2u8) { continue }
         let v: Motion = Motion { kind:p[0],dim:wire.get_i32_le(p,2u64),x:wire.get_i32_le(p,6u64),y:wire.get_i32_le(p,10u64),z:wire.get_i32_le(p,14u64),
-            pitch:std.f32.from_bits(wire.get_u32_le(p,18u64)),yaw:std.f32.from_bits(wire.get_u32_le(p,22u64)),shaped:false,charge:p[34],shot:wire.get_u64_le(p,26u64),stamp:0u64,age:0u32 }
+            pitch:std.f32.from_bits(wire.get_u32_le(p,18u64)),yaw:std.f32.from_bits(wire.get_u32_le(p,22u64)),shaped:false,charge:p[34],shot:wire.get_u64_le(p,26u64),stamp:wire.get_u64_le(p,35u64),age:0u32 }
         if !(v.pitch >= 0.0f32 && v.pitch <= 360.0f32 && v.yaw >= 0.0f32 && v.yaw <= 180.0f32) { continue }
         if visible_machine(v,dim) { receive_motion(mut lease.value,v,p[1].to_u64()) }
     }
@@ -355,6 +358,25 @@ test "controller view distance uses camera to block center and strict 64 block r
     assert !in_render_range(v,cam)
 }
 
+test "older or duplicate poses cannot restart charge cues or extend expiry" {
+    let scene = new_scene()
+    let v = idle_motion()
+    v.kind = 1u8
+    v.stamp = 12u64
+    v.charge = 7u8
+    receive_motion(mut scene,v,4u64)
+    { let cells = scene.slots.view_of_mut(); cells[4].age = 1u32 }
+    receive_motion(mut scene,v,7u64)
+    assert !cue_due(scene.slots.view_of()[4],marrow.world_info_empty())
+    v.charge = 6u8
+    v.stamp = 11u64
+    receive_motion(mut scene,v,4u64)
+    assert scene.slots.view_of()[4].age == 1u32 && scene.slots.view_of()[4].charge == 7u8
+    v.stamp = 13u64
+    v.charge = 8u8
+    receive_motion(mut scene,v,4u64)
+    assert scene.slots.view_of()[4].age == 0u32 && scene.slots.view_of()[4].charge == 8u8
+}
 test "client poses sharing a directory hint remain independent and recycle expired slots" {
     let scene = new_scene()
     let v = idle_motion()
@@ -364,6 +386,7 @@ test "client poses sharing a directory hint remain independent and recycle expir
         receive_motion(mut scene,v,i%128u64)
     }
     assert scene.slots.len() == 129u64
+    v.stamp = 1u64
     v.pitch = 27.0f32
     receive_motion(mut scene,v,0u64)
     assert scene.slots.view_of()[0].pitch == 0.0f32

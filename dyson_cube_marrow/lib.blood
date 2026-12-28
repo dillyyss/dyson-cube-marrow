@@ -29,7 +29,12 @@ pub fn max_beams(c: Rules) -> u32 {
     ((c.max_sails.to_u64()+c.ratio.to_u64()-1u64)/c.ratio.to_u64()).to_u32()
 }
 pub fn capacity(s: Sphere,c: Rules) -> u32 {
-    std.num.min(c.max_sails.to_u64(),s.beams.to_u64()*c.ratio.to_u64()).to_u32()
+    let bits = capacity_bits(s,c)
+    if bits > 2147483647u32 { 0u32 } else { bits }
+}
+priv fn capacity_bits(s: Sphere,c: Rules) -> u32 {
+    let bits = generation_bits(s.beams,c.ratio)
+    if bits > 2147483647u32 { bits } else { std.num.min(c.max_sails,bits) }
 }
 pub fn progress(s: Sphere,c: Rules) -> f64 {
     s.sails.to_f64()/c.max_sails.to_f64()
@@ -98,15 +103,15 @@ pub fn work(e: Ejector,c: Rules) -> Ejector {
     out.energy -= std.num.min(out.energy.to_u64(),out.ramp.to_u64()*out.ramp.to_u64()*c.ejector_cost.to_u64()).to_u32()
     out
 }
-// All items in the single input slot share components. Apply capacity after
-// adding beams, then clamp the batch just as the per-item Java loop does.
+// Upstream clamps panels after EACH item, including a beam-only launch.
+// This matters when an operator has previously lowered the beam count.
 pub fn finish(s: Sphere,c: Rules,e: Ejector,item: Cargo) -> (Sphere,Ejector) {
     let out: Sphere = s.clone()
     let next: Ejector = e.clone()
     let used: u32 = std.num.min(next.ramp,next.count)
-    if used > 0u32 {
-        out.beams = std.num.min(max_beams(c),out.beams+used*item.beams)
-        out.sails = std.num.min(capacity(out,c),out.sails+used*item.sails)
+    for i in 0u32..used {
+        out.beams = std.num.min(max_beams(c),out.beams+item.beams)
+        out.sails = std.num.min(capacity(out,c),out.sails+item.sails)
     }
     next.count -= used
     next.cooldown = 30u32
@@ -114,6 +119,23 @@ pub fn finish(s: Sphere,c: Rules,e: Ejector,item: Cargo) -> (Sphere,Ejector) {
     (out,next)
 }
 
+test "each launched beam clamps existing panels before the next beam expands capacity" {
+    let s = empty_sphere()
+    s.sails = 30u32
+    let e = Ejector { ramp:3u32,cooldown:0u32,energy:0u32,count:3u32 }
+    let (out,next) = finish(s,defaults(),e,Cargo { beams:1u32,sails:0u32 })
+    assert out.beams == 3u32 && out.sails == 6u32 && next.count == 0u32
+}
+test "signed capacity preserves panel labels and clamps command limits at zero" {
+    let c = defaults()
+    let s = empty_sphere()
+    c.ratio = 1073741824u32
+    s.beams = 2u32
+    assert capacity_bits(s,c) == 2147483648u32 && capacity(s,c) == 0u32
+    c.ratio = 1431655766u32
+    s.beams = 3u32
+    assert capacity(s,c) == 2u32
+}
 test "default beam ceiling and final partial beam" {
     let c: Rules = defaults()
     let s: Sphere = empty_sphere()

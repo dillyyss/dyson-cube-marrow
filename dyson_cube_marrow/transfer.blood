@@ -5,16 +5,28 @@ namespace dyson_cube_marrow
 priv fn reverse_slot(i: u16) -> u16 {
     if i < 9u16 { 8u16-i } else { 44u16-i }
 }
-priv fn write_pair(sender: u32,slot: u16,hash: u64,meta: u32,delta: i64,at: u64,old: [u8],updated: [u8]) -> bool needs { marrow.Save, marrow.WorldWrite } {
+// A failed transfer can still have moved items. An attempted reversal can
+// also be partial. Reconcile the other record against the net player delta.
+priv fn settle_rail(at: u64,old: [u8;4160],updated: [u8;4160],net: i64) -> bool needs { marrow.Save } {
+    if net == 0i64 { return save_rail(at,old) }
+    let planned = old[40].to_i64()-updated[40].to_i64()
+    if net < std.num.min(0i64,planned) || net > std.num.max(0i64,planned) { return false }
+    let actual = if net < 0i64 { updated.clone() } else { old.clone() }
+    actual[40] = (old[40].to_i64()-net).to_u8()
+    if actual[40] == 0u8 { clear_rail_item(mut actual) }
+    save_rail(at,actual)
+}
+priv fn write_pair(sender: u32,slot: u16,hash: u64,meta: u32,delta: i64,at: u64,old: [u8;4160],updated: [u8;4160]) -> bool needs { marrow.Save, marrow.WorldWrite } {
     let probe = marrow.WorldWrite.player_inventory_transfer(sender,slot,hash,meta,delta,0u16,true)
     if probe.moved != delta || delta == 0i64 { return false }
     if !save_rail(at,updated) { return false }
     let result = marrow.WorldWrite.player_inventory_transfer(sender,slot,hash,meta,delta,0u16,false)
     if result.moved == delta { return true }
-    if result.moved != 0i64 {
-        let _ = marrow.WorldWrite.player_inventory_transfer(sender,slot,hash,meta,-result.moved,0u16,false)
+    let net = result.moved
+    if net != 0i64 {
+        net += marrow.WorldWrite.player_inventory_transfer(sender,slot,hash,meta,-result.moved,0u16,false).moved
     }
-    let _: bool = save_rail(at,old)
+    let _ = settle_rail(at,old,updated,net)
     false
 }
 priv fn quick_move(sender: u32,at: u64,m: Machine,op: u8) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
@@ -25,7 +37,7 @@ priv fn quick_move(sender: u32,at: u64,m: Machine,op: u8) -> bool needs { marrow
     if op >= 4u8 {
         let slot: u16 = (op-4u8).to_u16()
         let stack = marrow.WorldRead.player_slot_get(sender,slot)
-        if marrow.stack_handle_is_empty(stack) || stack.aux_val >= 4294967295u64 || stack.amount > 64i64 { return false }
+        if marrow.stack_handle_is_empty(stack) || stack.aux_val >= 4294967295u64 || stack.amount > 99i64 { return false }
         let req = marrow.port_io_request_empty()
         req.op = marrow.PORT_IO_OP_INSERT
         req.resource_hash = stack.key.bits
@@ -39,18 +51,19 @@ priv fn quick_move(sender: u32,at: u64,m: Machine,op: u8) -> bool needs { marrow
     if b[40] == 0u8 { return false }
     let .Some(meta) = rail_meta(b) else { return false }
     let hash = prim.id_hash_full(rail_id(b[41]))
+    let limit = rail_item_max(b).to_i64()
     let moved: bool = false
     for pass in 0u32..2u32 {
         for i in 0u16..36u16 {
             let slot = reverse_slot(i)
             let stack = marrow.WorldRead.player_slot_get(sender,slot)
             if pass == 0u32 {
-                if stack.key.bits != hash || !equivalent_meta(stack.aux_val,meta) || stack.amount <= 0i64 || stack.amount >= 64i64 { continue }
+                if stack.key.bits != hash || !equivalent_meta(stack.aux_val,meta) || stack.amount <= 0i64 || stack.amount >= limit { continue }
             } else {
                 if !marrow.stack_handle_is_empty(stack) { continue }
                 stack = marrow.StackHandle {key:resource.key_from_bits(hash),amount:0i64,aux_val:0u64}
             }
-            let take = std.num.min(64i64-stack.amount,b[40].to_i64())
+            let take = std.num.min(limit-stack.amount,b[40].to_i64())
             let next = b.clone()
             next[40] -= take.to_u8()
             if next[40] == 0u8 { clear_rail_item(mut next) }
@@ -62,6 +75,32 @@ priv fn quick_move(sender: u32,at: u64,m: Machine,op: u8) -> bool needs { marrow
         }
     }
     moved
+}
+test "partial reversals conserve stack identity and net count in both directions" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let .Some(empty) = read_rail(8u64,m) else { assert false; return }
+        let full = empty.clone()
+        let meta = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{batch:22}")
+        full[40] = 12u8
+        full[41] = 3u8
+        assert set_rail_meta(mut full,meta)
+        for count in 0i64..13i64 {
+            assert settle_rail(8u64,empty,full,-count)
+            let .Some(a) = read_rail(8u64,m) else { assert false; return }
+            assert a[40].to_i64() == count
+            if count != 0i64 { assert matches_rail(a,meta) && a[41] == 3u8 }
+            assert settle_rail(8u64,full,empty,count)
+            let .Some(b) = read_rail(8u64,m) else { assert false; return }
+            assert b[40].to_i64()+count == 12i64
+            if count != 12i64 { assert matches_rail(b,meta) && b[41] == 3u8 }
+        }
+        assert !settle_rail(8u64,full,empty,-1i64)
+        assert !settle_rail(8u64,empty,full,-13i64)
+    }
 }
 test "quick move enforces slot bounds and reverse Titanium order" {
     assert reverse_slot(0u16) == 8u16 && reverse_slot(8u16) == 0u16

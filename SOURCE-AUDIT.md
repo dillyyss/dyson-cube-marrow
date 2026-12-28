@@ -4,7 +4,7 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 
 | Upstream class | Local implementation | Scope and open work |
 | --- | --- | --- |
-| Config | config | Server rules. Check extreme integer combinations and invalid settings. |
+| Config | config | Server rules, signed generation and capacity, and per-item clamping after operator edits. Invalid negative energy transfers remain refused. |
 | DCPAttachments | lib, rail | Plain component values mapped by item identity. Arbitrary attachment overrides remain unsupported. |
 | DCPContent | items | Component items, controllers, structure, sounds and tab. Verify live registry data. |
 | DysonCubeProject | lifecycle, commands, awards, power, ports | Tick ordering, grants and commands. Detached generation and suggestions use catalog.blood. Operator feedback broadcast remains open. |
@@ -12,7 +12,7 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | EMRailEjectorControllerBlock | structure, collision | Controller shape and installation. Compare live shape selection. |
 | MultiblockStructureBlock | lifecycle, collision | Split collision, child picking, removal. Check empty shape handling. |
 | RayReceiverControllerBlock | structure, collision | Tall placement and shapes. Check live selection. |
-| EMRailEjectorBlockEntity | rail, tracking, ports, menu | Progress, cargo, bottom extraction and launch rollback. Canonical cargo survives reloads, drops and transfers. Stack limit and custom Dyson overrides remain unsupported. Source container scatter uses a separate RNG. |
+| EMRailEjectorBlockEntity | rail, tracking, ports, menu | Progress, cargo, bottom extraction and launch rollback. Canonical cargo survives reloads, drops and transfers. Explicit stack limits 1–99 are preserved within the 64-item slot. Custom Dyson attachment overrides remain unsupported. Source container scatter uses a separate RNG. |
 | MultiblockStructureBlockEntity | lifecycle, menu, ports | Committed child and controller removals invalidate menus and ports before loaded cleanup, including same-state replacement. Break overlay forwarding remains open. |
 | RayReceiverBlockEntity | power, tracking, ports, sound | Sky, rain, migrated FE balances, partial output refunds, tracking and client timing. Custom dimensions and transfer failure handling remain open. |
 | ClientSetup | render, preview, screen | Client hooks. Resource reload and host timing require comparison. |
@@ -36,8 +36,8 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | MultiblockStructure | structure, lifecycle | Controller footprints, clearance, rollback and loaded chunks. |
 | ClientSubscribeSphereMessage | menu, persistence | Validated session and sender. Server resolves the ID instead of accepting arbitrary IDs. |
 | DysonSphereSyncMessage | menu | Four-tick refresh and initial snapshot scoped to the viewer. No unrelated sphere or subscriber records. |
-| NumberUtils | screen | Grouping, ratios and suffixes. Local post-alpha build matches Java DecimalFormat at tested binary halfway cases for power and progress. Marrow 0.3.18 with Blood 0.0.25 passed 80 core checks. In-world display remains unverified. JVM locale-specific separators remain open. |
-| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. Menu v6 transports verified component patches to the owner. No global client copy of private records. |
+| NumberUtils | screen | Grouping, ratios and suffixes. Local post-alpha build matches Java DecimalFormat at tested binary halfway cases for power and progress. In-world display remains unverified. JVM locale-specific separators remain open. |
+| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. Menu v7 transports verified component patches to the owner. No global client copy of private records. |
 | DysonSphereProgressSavedData | persistence, commands | Indexed UUID and named operator records. Legacy detached records need a new reference to become enumerable. |
 | DysonSphereStructure | lib, power | Counts, generation and consumption. Extreme integer behavior needs further comparison. |
 
@@ -50,8 +50,18 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 5. Watch sphere values through multiple charging cycles. Inventory actions should update independently of the four-tick sphere cadence.
 
 
-### Local 0.3.18 checkpoint
+### Local 0.3.19 checkpoint
 
-Menu v6 requires matching endpoints. Bit 6 flags ejector metadata after any cursor patch with a trailing two-byte cargo length. Each patch is limited to 4096 bytes. The server rejects lossy exports and unsupported overrides. Test named cargo through split, merge, disconnect, reload and teardown before live use.
+Menu v7 requires matching endpoints. Bit 6 flags ejector metadata after any cursor patch with a trailing two-byte cargo length. Each patch is limited to 4096 bytes. The server rejects lossy exports and unsupported overrides. Test named cargo through split, merge, disconnect, reload and teardown before live use.
 
 Generation follows signed Java multiplication and refill. Negative balances cannot supply energy. This deliberately avoids reproducing negative transfers. The absent upstream projectile texture is excluded from scoring. No live verification or new publication.
+
+#### Local validation and remaining differences
+
+The isolated Windows build uses [Marrow 0.3.19](https://github.com/MarrowMC/marrow/releases/tag/v0.3.19), Blood 0.0.25 and Minecraft 26.4.1. The 96 automated checks include 90 core checks and six model checks. Simulator coverage includes a partial player transfer and reversal calculation, custom stack limits, command demotion, delayed poses, signed capacity, charge timing and per-item launch order. The simulator does not test GPU pixels or process crashes.
+
+- The [host serializer](https://github.com/MarrowMC/marrow/blob/v0.3.19/host/src/mc264/java/com/marrow/mc264/Mc264StackSerializer.java) encodes max_stack_size as tagged big-endian NBT. Empty, malformed, removed or out-of-range overrides are refused. Component patches over 4096 bytes remain a local limit. The six unlock criteria use the native 26.4.1 recipes field.
+- Player inventory writes, external FE transfers, drops and Save writes do not share a transaction. Net movement is reconciled on partial quick moves and cursor clicks. Failed recovery writes or interruption between commits still need fault testing.
+- The new block_outline_boxes read and block_set_pick_item override do not forward mining cracks. Existing set_block_shape already sets the plain controller pick item. Empty channels clear the override and depend on the registered empty shape. Compare the empty upper ejector cell and lens gaps in-world.
+- No equivalent found for arbitrary dimension fixed time, the level random stream, enumeration of old unindexed Save records or gamerule-aware sendSuccess operator feedback. A server-wide broadcast would disclose commands to nonoperators. Suggestion lists remain bounded to 128 words and demotion clears the per-player list at refresh.
+- Check a second client joining while charging, reconnect with named cargo, limit-16 right split, controller teardown, panel tint, shader sorting and lighting against the original. A pose_v4 sample uses the server tick to reject replay while tracked. Initial acquisition still waits for the next tracker update.

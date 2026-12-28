@@ -9,14 +9,30 @@ priv fn clear_rail_item(mut b: [u8]) {
 priv fn save_rail(at: u64,b: [u8]) -> bool needs { marrow.Save } {
     let n = rail_patch_len(b)
     if n > 4096u64 || b.len() < 64u64+n || (b[40] == 0u8 && n != 0u64) { return false }
+    if b[40] > rail_space_limit(b) { return false }
     marrow.Save.save_blob(rail_key(at),b[0u64..64u64+n])
 }
-priv fn cargo_patch_supported(raw: [u8]) -> bool {
-    let .Some(patch) = component.decode_patch(raw) else { return false }
-    !patch.has_key("minecraft:max_stack_size") &&
-    !patch.has_key("dysoncubeproject:sphere_component_beam") &&
-    !patch.has_key("dysoncubeproject:sphere_component_solar_sail")
+// Mc264StackSerializer.encodeVanillaValue writes this vanilla int through
+// NbtIo.writeAnyTag. The payload is TAG_Int followed by four big-endian bytes.
+priv fn patch_stack_limit(raw: [u8]) -> u8 {
+    let .Some(patch) = component.decode_patch(raw) else { return 0u8 }
+    if patch.has_key("dysoncubeproject:sphere_component_beam") ||
+        patch.has_key("dysoncubeproject:sphere_component_solar_sail") { return 0u8 }
+    let key = "minecraft:max_stack_size"
+    if !patch.has_key(key) { return 64u8 }
+    let .Some(value) = patch.get_payload(key) else { return 0u8 }
+    if value.len() != 5u64 || value[0] != 3u8 || value[1] != 0u8 || value[2] != 0u8 ||
+        value[3] != 0u8 || value[4] > 99u8 { return 0u8 }
+    value[4]
 }
+priv fn cargo_patch_supported(raw: [u8]) -> bool { patch_stack_limit(raw) != 0u8 }
+priv fn rail_item_max(b: [u8]) -> u8 {
+    let n = rail_patch_len(b)
+    if n == 0u64 { return 64u8 }
+    if n > 4096u64 || b.len() < 64u64+n { return 0u8 }
+    patch_stack_limit(b[64u64..64u64+n])
+}
+priv fn rail_space_limit(b: [u8]) -> u8 { std.num.min(64u8,rail_item_max(b)) }
 priv fn rail_meta(b: [u8]) -> Option<u32> needs { marrow.WorldRead, marrow.WorldWrite } {
     let n = rail_patch_len(b)
     if n == 0u64 { return .Some(0u32) }
@@ -56,6 +72,7 @@ priv fn component_io(mut b: [u8],r: marrow.PortIoRequest,c: Rules) -> i64 needs 
     if b[40] == 0u8 && r.meta_id != 0u32 {
         let copy: [u8; 4160] = [0u8; 4160]
         if !set_rail_meta(mut copy,r.meta_id) { return 0i64 }
+        plain.amount = std.num.min(plain.amount,rail_space_limit(copy).to_i64())
         let n = rail_io(mut b,plain,c)
         if n > 0i64 && !r.simulate {
             for i in 42u64..48u64 { b[i] = copy[i] }
@@ -63,12 +80,15 @@ priv fn component_io(mut b: [u8],r: marrow.PortIoRequest,c: Rules) -> i64 needs 
         }
         return n
     }
+    if r.op == marrow.PORT_IO_OP_INSERT {
+        plain.amount = std.num.min(plain.amount,rail_space_limit(b).to_i64()-b[40].to_i64())
+    }
     rail_io(mut b,plain,c)
 }
 
 priv fn held_rail_kind(held: [u8]) -> u8 {
     if held[25] < 5u8 { return held[25] }
-    if held[27] == 0u8 || held_max(held) != 64u8 { return 0u8 }
+    if held[27] == 0u8 { return 0u8 }
     for k in 1u8..5u8 {
         if held_hash(held) == prim.id_hash_full(rail_id(k)) { return k }
     }
@@ -207,6 +227,73 @@ priv fn equivalent_meta(id: u64,other: u32) -> bool needs { marrow.WorldRead } {
     checked_patch(id.to_u32(),raw[0u64..n.to_u64()])
 }
 
+test "canonical stack limits constrain simulated and committed automation and persist after reload" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        for size in [1u8,16u8,64u8,99u8] {
+            let patch = component.ComponentPatch { entries:Vec.new<component.ComponentEntry>() }
+            patch.entries.push(component.ComponentEntry.new("minecraft:max_stack_size",[3u8,0u8,0u8,0u8,size]))
+            let bytes = component.encode_patch(patch)
+            let r = marrow.port_io_request_empty()
+            r.op = marrow.PORT_IO_OP_INSERT
+            r.amount = 99i64
+            r.resource_hash = prim.id_hash_full(rail_id(1u8))
+            r.meta_id = marrow.WorldWrite.component_merge(0u32,bytes.view_of())
+            assert r.meta_id != 0u32
+            assert reset_rail(8u64,m)
+            let .Some(b) = read_rail(8u64,m) else { assert false; return }
+            let limit = std.num.min(size,64u8)
+            r.simulate = true
+            assert component_io(mut b,r,defaults()) == limit.to_i64() && b[40] == 0u8
+            r.simulate = false
+            assert component_io(mut b,r,defaults()) == limit.to_i64() && b[40] == limit
+            assert save_rail(8u64,b)
+            let .Some(after) = read_rail(8u64,m) else { assert false; return }
+            assert rail_item_max(after) == size && component_io(mut after,r,defaults()) == 0i64
+            after[40] += 1u8
+            assert !save_rail(8u64,after)
+        }
+    }
+}
+test "custom limit survives right split and merge through a menu cursor" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d {x:4.0f64,y:60.0f64,z:4.0f64})
+    let v = marrow.player_vitals_empty()
+    v.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(sim,1u32,.Some(v))
+    let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        let patch = component.ComponentPatch { entries:Vec.new<component.ComponentEntry>() }
+        patch.entries.push(component.ComponentEntry.new("minecraft:max_stack_size",[3u8,0u8,0u8,0u8,16u8]))
+        let bytes = component.encode_patch(patch)
+        let meta = marrow.WorldWrite.component_merge(0u32,bytes.view_of())
+        b[40] = 15u8
+        b[41] = 2u8
+        assert set_rail_meta(mut b,meta) && save_rail(8u64,b)
+        let .Some(empty) = held_read(1u64,2u64) else { assert false; return }
+        assert cursor_click(1u32,m,8u64,7u32,77u8,empty)
+        let .Some(held) = held_read(1u64,2u64) else { assert false; return }
+        assert held[24] == 8u8 && held_max(held) == 16u8
+        assert cursor_click(1u32,m,8u64,7u32,40u8,held)
+        let .Some(restored) = read_rail(8u64,m) else { assert false; return }
+        assert restored[40] == 15u8 && matches_rail(restored,meta)
+        assert rail_view(restored,marrow.PORT_DOMAIN_ITEM).capacity == 16i64
+    }
+}
+test "invalid tagged integer sizes and malformed component bytes cannot enter the rail" {
+    for size in [0u8,100u8,255u8] {
+        let patch = component.ComponentPatch { entries:Vec.new<component.ComponentEntry>() }
+        patch.entries.push(component.ComponentEntry.new("minecraft:max_stack_size",[3u8,0u8,0u8,0u8,size]))
+        let bytes = component.encode_patch(patch)
+        assert !cargo_patch_supported(bytes.view_of())
+    }
+    assert !cargo_patch_supported([3u8,0u8,0u8,0u8,16u8])
+}
 test "custom stack limits and attachment tombstones cannot be flattened to component defaults" {
     let keys: [str;3] = ["minecraft:max_stack_size","dysoncubeproject:sphere_component_solar_sail","dysoncubeproject:sphere_component_beam"]
     for i in 0u64..3u64 {

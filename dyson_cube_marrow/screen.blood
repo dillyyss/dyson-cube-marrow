@@ -34,7 +34,7 @@ priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Ne
     if !active { lease.value.panel = blank_panel() }
     if active && lease.value.panel.token == 0u64 { lease.value.panel.token = std.num.max(1u64,marrow.Core.wall_time_ns()) }
     for i in 0u32..16u32 {
-        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v6"),mut buf) else { break }
+        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v7"),mut buf) else { break }
         if !active || n < 34u32 || n > 8252u32 { continue }
         let _ = receive_items(mut lease.value.panel,mut buf[0u64..n.to_u64()])
     }
@@ -47,7 +47,7 @@ priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Ne
     let n: u64 = if extended_action(req[0]) { 13u64 } else { 5u64 }
     wire.put_u64_le(mut req,5u64,if lease.value.panel.pending >= 153u8 { lease.value.panel.swap_target.to_u64() } else { lease.value.panel.drag })
     wire.put_u64_le(mut req,n,lease.value.panel.token)
-    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v6"),req[0u64..n+8u64]) {
+    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v7"),req[0u64..n+8u64]) {
         lease.value.panel.pending = 0u8
         if n == 13u64 { lease.value.panel.drag = 0u64 }
     }
@@ -163,21 +163,21 @@ priv fn panel_info(p: [u8],x: f32,y: f32,mx: f32,my: f32) needs { marrow.Assets,
     let sails: u32 = wire.get_u32_le(p,20u64)
     let cap: u32 = wire.get_u32_le(p,24u64)
     let max: u32 = wire.get_u32_le(p,28u64)
-    let rows: u64 = if sails >= cap && sails < max { 7u64 } else { 6u64 }
+    let rows: u64 = if sails.to_i32() >= cap.to_i32() && sails < max { 7u64 } else { 6u64 }
     let labels: [str; 7] = ["dyson_information","progress","power_gen","power_con","beams","sails","needs_more_beams"]
     let args: [str; 7] = ["",decimal_ratio(sails.to_u64()*100u64,max.to_u64(),1000u64),display_power(wire.get_u32_le(p,32u64),false),display_power(wire.get_u32_le(p,36u64),false),grouped(wire.get_u32_le(p,16u64)),grouped(sails),""]
     let hovered = addon_hover(mx,my,x,y,112.0f32,52.0f32)
     let tooltip: str = ""
     for i in 0u64..rows {
         let label: str = labels[i]
-        let line: str = translated("gui.dysoncubeproject.${label}",args[i],abbreviated(cap))
+        let line: str = translated("gui.dysoncubeproject.${label}",args[i],display_power(cap,false))
         if hovered {
             // The original detailed tooltip uses grouped values even when
             // the small on-screen panel abbreviates power and sail capacity.
             let a = if i == 2u64 { display_power(wire.get_u32_le(p,32u64),true) }
                 else if i == 3u64 { display_power(wire.get_u32_le(p,36u64),true) }
                 else { args[i].clone() }
-            let detail = translated("gui.dysoncubeproject.${label}",a,grouped(cap))
+            let detail = translated("gui.dysoncubeproject.${label}",a,display_power(cap,true))
             let prefix = if i == 0u64 { "§9" } else if i == 6u64 { "\n§c" } else { "\n§9" }
             tooltip = "${tooltip}${prefix}${detail}"
         }
@@ -432,7 +432,7 @@ test "Titanium button has a 16 pixel hit box around its 14 pixel sprite" {
     assert !addon_hover(62.0f32,77.0f32,62.0f32,24.0f32,112.0f32,52.0f32)
 }
 
-// v6 carries an optional canonical ejector patch after the cursor patch.
+// v7 enforces component stack limits and carries an optional canonical ejector patch after the cursor patch.
 // Validate both boundaries and the echoed open token before interning.
 priv fn receive_items(mut panel: Panel,mut buf: [u8]) -> bool needs { marrow.Ui } {
     let n = buf.len()
@@ -461,7 +461,7 @@ priv fn receive_items(mut panel: Panel,mut buf: [u8]) -> bool needs { marrow.Ui 
     }
     if cargo {
         let patch = buf[end..n-2u64]
-        if !cargo_patch_supported(patch) { return false }
+        if buf[6] > patch_stack_limit(patch) { return false }
         let meta = marrow.Ui.component_intern_client(patch)
         if meta == 0u32 || meta == 4294967295u32 { return false }
         candidate.cargo_meta = meta

@@ -13,7 +13,7 @@
     },
     "has_the_recipe": {
       "conditions": {
-        "recipe": "dysoncubeproject:ray_receiver_controller"
+        "recipes": "dysoncubeproject:ray_receiver_controller"
       },
       "trigger": "minecraft:recipe_unlocked"
     }

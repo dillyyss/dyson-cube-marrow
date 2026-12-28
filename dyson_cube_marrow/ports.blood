@@ -22,7 +22,7 @@ priv fn rail_view(b: [u8],domain: u64) -> marrow.PortSlotView needs { marrow.Sav
         v.amount = wire.get_u32_le(b,20u64).to_i64()
         if v.amount > 0i64 { v.resource_hash = content.CanonicalKey.energy("marrow","fe").id_hash }
     } else {
-        v.capacity = 64i64
+        v.capacity = rail_space_limit(b).to_i64()
         v.amount = b[40].to_i64()
         if v.amount > 0i64 { v.resource_hash = prim.id_hash_full(rail_id(b[41])) }
     }

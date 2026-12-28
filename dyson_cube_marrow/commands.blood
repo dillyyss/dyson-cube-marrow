@@ -34,9 +34,24 @@ priv fn suggest_spheres() needs { marrow.Save, marrow.Core, marrow.WorldRead } {
     if n == 0u32 { return }
     let names = catalog_words()
     for i in 0u64..n.to_u64() {
-        if ids[i] != 0u32 && marrow.WorldRead.player_perm_level(ids[i]) == 4u8 {
-            let _ = marrow.Core.command_suggestions_set("dysoncubeproject","sphereId",ids[i],names)
-        }
+        if ids[i] == 0u32 { continue }
+        refresh_suggestions(ids[i],marrow.WorldRead.player_perm_level(ids[i]),names)
+    }
+}
+priv fn refresh_suggestions(player: u32,level: u8,names: str) needs { marrow.Core } {
+    if player == 0u32 { return }
+    let _ = marrow.Core.command_suggestions_set("dysoncubeproject","sphereId",player,if level == 4u8 { names } else { "" })
+}
+test "operator demotion clears private sphere completions without changing another operator" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        refresh_suggestions(7u32,4u8,"alpha")
+        refresh_suggestions(8u32,4u8,"alpha")
+        assert marrow.sim_command_suggestions_get(sim,"dysoncubeproject","sphereId",7u32) is .Some(_)
+        refresh_suggestions(7u32,3u8,"beta")
+        assert marrow.sim_command_suggestions_get(sim,"dysoncubeproject","sphereId",7u32).is_none()
+        assert marrow.sim_command_suggestions_get(sim,"dysoncubeproject","sphereId",8u32) is .Some(_)
     }
 }
 priv fn command_tokens(src: str) -> Option<[str; 5]> {

@@ -13,7 +13,7 @@
     },
     "has_the_recipe": {
       "conditions": {
-        "recipe": "dysoncubeproject:solar_sail_package"
+        "recipes": "dysoncubeproject:solar_sail_package"
       },
       "trigger": "minecraft:recipe_unlocked"
     }
