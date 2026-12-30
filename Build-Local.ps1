@@ -18,7 +18,7 @@ try {
     # Verify all compiled modules made it into the local clot byte for byte.
     $binary = [Text.Encoding]::GetEncoding(28591)
     $clot = $binary.GetString([IO.File]::ReadAllBytes((Resolve-Path 'build/dyson-dev327.clot')))
-    foreach ($name in 'hologram.vert.bin','hologram.frag.bin','rail_beam.vert.bin','rail_beam.frag.bin','rail_electric.vert.bin','rail_electric.frag.bin') {
+    foreach ($name in 'receiver_hex.vert.bin','receiver_hex.frag.bin','hologram.vert.bin','hologram.frag.bin','rail_beam.vert.bin','rail_beam.frag.bin','rail_electric.vert.bin','rail_electric.frag.bin') {
 
         $bytes = [IO.File]::ReadAllBytes((Resolve-Path "dyson_cube_marrow/assets/dysoncubeproject/data/$name"))
         if ($bytes.Length -gt 16384 -or [BitConverter]::ToUInt32($bytes,0) -ne 0x07230203 -or

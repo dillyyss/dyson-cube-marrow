@@ -11,8 +11,12 @@ priv fn effect_material(effect: str) -> u32 needs { marrow.Gpu, marrow.Assets } 
 }
 
 priv fn preview_box(lo: math.V3,hi: math.V3,seconds: f32,valid: bool,inner: bool) -> [u8; 192] {
-    let p: [u8; 192] = [0u8; 192]
     let tint: u32 = if !inner { 0xd8ffffffu32 } else if valid { 0xf2ffff59u32 } else { 0xf23f59ffu32 }
+    effect_box(lo,hi,seconds,valid,tint)
+}
+
+priv fn effect_box(lo: math.V3,hi: math.V3,seconds: f32,valid: bool,tint: u32) -> [u8; 192] {
+    let p: [u8; 192] = [0u8; 192]
     let state: f32 = if valid { 1.0f32 } else { 0.0f32 }
     for i in 0u64..8u64 {
         let o = i*24u64
@@ -82,4 +86,43 @@ test "preview corners, timing and placement tints" {
     assert p[191] == 216u8
     let q = preview_box(lo,hi,0.0f32,false,true)
     assert q[20] == 255u8 && q[21] == 89u8 && q[22] == 63u8 && q[23] == 242u8
+}
+
+// RayReceiverRender draws just the top sheet and four open column sides.
+priv fn receiver_hex_box(a: f32,b: f32,c: f32,ticks: i64,column: bool) -> [u8; 192] {
+    let seconds = (ticks%100000i64).to_f32()/20.0f32
+    if column {
+        return effect_box(vec(a+0.2499f32,b+2.5f32,c+0.2499f32),
+            vec(a+0.751f32,b+3.75f32,c+0.751f32),seconds,true,0x3fe5e57fu32)
+    }
+    effect_box(vec(a-1.0f32,b+2.0f32,c-1.0f32),vec(a+2.0f32,b+2.3f32,c+2.0f32),seconds,true,0xd8e5e57fu32)
+}
+
+priv fn render_receiver_hex(mut scene: Scene,v: Motion,cam: marrow.CameraPose,ticks: i64) needs { marrow.Gpu, marrow.Assets } {
+    if scene.receiver_hex == 0u32 { scene.receiver_hex = effect_material("receiver_hex") }
+    if scene.receiver_hex == 0u32 { return }
+    let a = (v.x.to_f64()-cam.x).to_f32()
+    let b = (v.y.to_f64()-cam.y).to_f32()
+    let c = (v.z.to_f64()-cam.z).to_f32()
+    let top: [u32; 6] = [2u32,6u32,7u32,2u32,7u32,3u32]
+    let sides: [u32; 24] = [
+        0u32,2u32,3u32,0u32,3u32,1u32,4u32,5u32,7u32,4u32,7u32,6u32,
+        0u32,4u32,6u32,0u32,6u32,2u32,1u32,3u32,7u32,1u32,7u32,5u32]
+    let plate = receiver_hex_box(a,b,c,ticks,false)
+    let column = receiver_hex_box(a,b,c,ticks,true)
+    let _: bool = marrow.Gpu.vfx_draw(scene.receiver_hex,0u32,plate,top)
+    let _: bool = marrow.Gpu.vfx_draw(scene.receiver_hex,0u32,column,sides)
+}
+
+test "receiver hex plate and column offsets, alpha and clock wrap" {
+    let p = receiver_hex_box(-5.0f32,0.0f32,4.0f32,100020i64,false)
+    assert wire.get_u32_le(p,0u64) == (-6.0f32).to_bits()
+    assert wire.get_u32_le(p,52u64) == 2.3f32.to_bits()
+    assert wire.get_u32_le(p,180u64) == 1.0f32.to_bits()
+    assert p[191] == 216u8
+    let q = receiver_hex_box(0.0f32,0.0f32,0.0f32,0i64,true)
+    assert wire.get_u32_le(q,0u64) == 0.2499f32.to_bits()
+    assert wire.get_u32_le(q,172u64) == 3.75f32.to_bits()
+    assert wire.get_u32_le(q,176u64) == 0.751f32.to_bits()
+    assert q[191] == 63u8
 }

@@ -135,3 +135,9 @@ The six SDK requests implemented by Marrow are wired into this local build. Both
 Two differences remain. [#4064](https://github.com/MarrowMC/marrow/issues/4064) was declined because the client level stream is nondeterministic and unsafe to share. The local 48-bit generator reproduces the distribution. [#4003](https://github.com/MarrowMC/marrow/issues/4003) was declined because separate saves and external transfers cannot be committed atomically across a process crash. Keep backups.
 
 Before live use compare the GUI and shaders against upstream, mine a child with two players, exercise the ejector on a custom clock, reconnect with a large tagged stack and reload a copy of a pre-index world. Verify filtered previews with private loot data on a real host. Dylan handles in-world testing.
+
+## Receiver rendering follow-up, local 0.0.4
+
+RayReceiverRender in the pinned 1.0.5 source draws a cyan holo_hex sheet at controller Y + 2.3 and four column sides from Y + 2.5 to Y + 3.75. The placed receiver now uses that fragment shader with the original 0.75 scale, clock, face winding and vertex tints, independent of the held-item preview. The in-game title is Dyson Cube Project. The mod ID and upstream notices remain intact.
+
+Marrow 0.3.27 passed 121 core checks and six generated model checks. Both new SPIR-V assets were verified in the clot and a restricted rebuild from the packed layers succeeded. All 48 plate face UV rectangles sample opaque texels at native resolution. This does not establish in-game depth behavior. Compare the rim from above and below with the crosshair on and off the rim, check for missing metal faces, and verify the animated hex sheet and column with an empty hand.

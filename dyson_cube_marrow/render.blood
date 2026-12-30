@@ -34,11 +34,12 @@ priv struct Scene {
     pub electric: u32
     pub jitter: u64
     pub beam: u32
+    pub receiver_hex: u32
     pub preview: u32
     pub panel: Panel
 }
 priv fn new_scene() -> Scene {
-    Scene { pages:empty_pages(),action_seq:0u64,history:Vec.new<ActionStamp>(),pending_requests:Vec.new<MenuRequest>(),slots:Vec.filled<Motion>(128u64,idle_motion()),meshes:[0u32; 6],textures:[0u32; 6],world_epoch:0u64,dim_epoch:0u64,epoch:0u64,parts_ready:false,retry_parts:0u64,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
+    Scene { pages:empty_pages(),action_seq:0u64,history:Vec.new<ActionStamp>(),pending_requests:Vec.new<MenuRequest>(),slots:Vec.filled<Motion>(128u64,idle_motion()),meshes:[0u32; 6],textures:[0u32; 6],world_epoch:0u64,dim_epoch:0u64,epoch:0u64,parts_ready:false,retry_parts:0u64,electric:0u32,jitter:0u64,beam:0u32,receiver_hex:0u32,preview:0u32,panel:blank_panel() }
 }
 priv fn advance_pose(mut v: Motion,w: marrow.WorldInfo) {
     aim_pose(mut v,w,solar_phase(w.day_time)*360.0f32)
@@ -288,9 +289,10 @@ pub fn on_world_render_instanced() -> u32 needs { marrow.Core, marrow.WorldRead,
             load_parts(mut lease.value)
             lease.value.retry_parts = marrow.Core.tick()+20u64
         }
-        if v.kind == 1u8 {
-            if clock.is_none() { clock = marrow.WorldRead.world_info(cam.dim) }
-            if clock is .Some(w) { render_launch(mut lease.value,v,cam,w.game_time) }
+        if clock.is_none() { clock = marrow.WorldRead.world_info(cam.dim) }
+        if clock is .Some(w) {
+            if v.kind == 1u8 { render_launch(mut lease.value,v,cam,w.game_time) }
+            else { render_receiver_hex(mut lease.value,v,cam,w.game_time) }
         }
         let (block,sky) = marrow.WorldRead.light_at(v.dim,v.x,v.y,v.z)
         let start: u64 = if v.kind == 1u8 { 0u64 } else { 2u64 }
