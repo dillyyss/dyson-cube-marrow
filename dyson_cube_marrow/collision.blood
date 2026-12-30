@@ -113,25 +113,67 @@ priv fn receiver_target(scene: Scene,dim: i32) -> Option<[i32; 6]> needs { marro
 priv fn receiver_edges(dx: i32,dy: i32,dz: i32,origin: [f64; 3]) -> Vec<marrow.BeamSegment> {
     let lines = Vec.new<marrow.BeamSegment>()
     if dy <= 0i32 { return lines }
+    // All raised receiver coordinates are integer sixteenths. Sweep the
+    // union, keeping only convex and concave corners, never flat joins.
+    let boxes = Vec.new<[f64; 6]>()
+    let cuts = [0u32; 3]
     for j in 0u32..17u32 {
         let .Some(b) = local_box(true,j,dx,dy,dz) else { continue }
-        for axis in 0u64..3u64 {
-            for corner in 0u64..4u64 {
-                let a = [0.0f32; 3]
-                let end = [0.0f32; 3]
-                for k in 0u64..3u64 {
-                    let d = (axis+k)%3u64
-                    let high = (k == 1u64 && (corner & 1u64) != 0u64) || (k == 2u64 && corner >= 2u64)
-                    let lo = (origin[d]+b[d]/16.0f64-0.002f64).to_f32()
-                    let hi = (origin[d]+b[d+3u64]/16.0f64+0.002f64).to_f32()
-                    a[d] = if high { hi } else { lo }
-                    end[d] = if high || k == 0u64 { hi } else { lo }
-                }
-                lines.push(marrow.BeamSegment {
+        for d in 0u64..3u64 {
+            cuts[d] = cuts[d] | (1u32 << b[d].to_u32()) | (1u32 << b[d+3u64].to_u32())
+        }
+        boxes.push(b)
+    }
+    for axis in 0u64..3u64 {
+        let u = (axis+1u64)%3u64
+        let v = (axis+2u64)%3u64
+        for p in 0u32..17u32 {
+            if (cuts[u] & (1u32 << p)) == 0u32 { continue }
+            for q in 0u32..17u32 {
+                if (cuts[v] & (1u32 << q)) == 0u32 { continue }
+                let x = p.to_f64()
+                let y = q.to_f64()
+                let active = 0u32
+                let first = 0u32
+                for t in 0u32..17u32 {
+                    if (cuts[axis] & (1u32 << t)) == 0u32 { continue }
+                    let mask = 0u32
+                    for i in 0u64..boxes.len() {
+                        let b = boxes.view_of()[i]
+                        if t.to_f64() < b[axis] || t.to_f64() >= b[axis+3u64] { continue }
+                        if x < b[u] || x > b[u+3u64] || y < b[v] || y > b[v+3u64] { continue }
+                        let left = x > b[u]
+                        let right = x < b[u+3u64]
+                        if y > b[v] {
+                            if left { mask = mask | 1u32 }
+                            if right { mask = mask | 2u32 }
+                        }
+                        if y < b[v+3u64] {
+                            if left { mask = mask | 4u32 }
+                            if right { mask = mask | 8u32 }
+                        }
+                    }
+                    if mask == 15u32 || mask == 3u32 || mask == 12u32 || mask == 5u32 || mask == 10u32 { mask = 0u32 }
+                    if mask == active { continue }
+                    let old = active
+                    let start = first
+                    first = t
+                    active = mask
+                    if old == 0u32 { continue }
+                    let a = [0.0f32; 3]
+                    let end = [0.0f32; 3]
+                    a[axis] = (origin[axis]+start.to_f64()/16.0f64-0.002f64).to_f32()
+                    end[axis] = (origin[axis]+t.to_f64()/16.0f64+0.002f64).to_f32()
+                    a[u] = (origin[u]+x/16.0f64+(if old == 1u32 || old == 4u32 || old == 7u32 || old == 13u32 { 0.002f64 } else { -0.002f64 })).to_f32()
+                    a[v] = (origin[v]+y/16.0f64+(if old == 1u32 || old == 2u32 || old == 7u32 || old == 11u32 { 0.002f64 } else { -0.002f64 })).to_f32()
+                    end[u] = a[u]
+                    end[v] = a[v]
+                    lines.push(marrow.BeamSegment {
                     rel_start:a,rel_end:end,width:2.0f32,glow_or_dash:0.0f32,
                     rgba_start:0x66000000u32,rgba_end:0x66000000u32,
                     uv_flags:[marrow.BEAM_PIXEL_WIDTH,0u16,0u16,0u16]
-                })
+                    })
+                }
             }
         }
     }
@@ -153,5 +195,22 @@ test "receiver hover lines stay depth tested and follow the rim" {
     for i in 0u64..lines.len() {
         assert lines.view_of()[i].uv_flags[0] == marrow.BEAM_PIXEL_WIDTH
         assert lines.view_of()[i].rel_end[1] < 0.51f32
+    }
+}
+
+test "receiver rim has no half-height seam on any outer face" {
+    for x in -1i32..2i32 {
+        for z in -1i32..2i32 {
+            let lines = receiver_edges(x,2i32,z,[0.0f64; 3])
+            for i in 0u64..lines.len() {
+                let a = lines.view_of()[i].rel_start
+                let b = lines.view_of()[i].rel_end
+                if a[1] != b[1] || a[1] < 0.24f32 || a[1] > 0.26f32 { continue }
+                if x == 1i32 { assert a[0] < 0.99f32 || b[0] < 0.99f32 }
+                if x == -1i32 { assert a[0] > 0.01f32 || b[0] > 0.01f32 }
+                if z == 1i32 { assert a[2] < 0.99f32 || b[2] < 0.99f32 }
+                if z == -1i32 { assert a[2] > 0.01f32 || b[2] > 0.01f32 }
+            }
+        }
     }
 }
