@@ -37,7 +37,7 @@ priv fn capacity_bits(s: Sphere,c: Rules) -> u32 {
     if bits > 2147483647u32 { bits } else { std.num.min(c.max_sails,bits) }
 }
 pub fn progress(s: Sphere,c: Rules) -> f64 {
-    s.sails.to_f64()/c.max_sails.to_f64()
+    s.sails.to_i32().to_f64()/c.max_sails.to_f64()
 }
 // Keep Java int bit patterns on disk. Compare with signed ordering.
 pub fn generation_bits(sails: u32,rate: u32) -> u32 {
@@ -88,9 +88,9 @@ pub struct Ejector {
 }
 pub fn can_increase(s: Sphere,c: Rules,e: Ejector,item: Cargo,night: bool,rain: bool,sky: bool,degrees: f32) -> (Ejector,bool) {
     if e.cooldown > 0u32 || e.count == 0u32 || rain || night || !sky { return (e.clone(),false) }
-    if degrees <= 10.0f32 || degrees >= 350.0f32 || s.sails >= c.max_sails { return (e.clone(),false) }
-    if item.sails > 0u32 && s.sails+item.sails > capacity(s,c) { return (e.clone(),false) }
-    if item.beams > 0u32 && s.beams >= max_beams(c) { return (e.clone(),false) }
+    if degrees <= 10.0f32 || degrees >= 350.0f32 || s.sails.to_i32() >= c.max_sails.to_i32() { return (e.clone(),false) }
+    if item.sails.to_i32() > 0i32 && java_sum(s.sails,item.sails) > capacity_bits(s,c).to_i32() { return (e.clone(),false) }
+    if item.beams.to_i32() > 0i32 && s.beams.to_i32() >= max_beams(c).to_i32() { return (e.clone(),false) }
     if e.ramp > 1u32 && e.energy.to_u64() < e.ramp.to_u64()*e.ramp.to_u64()*c.ejector_cost.to_u64() {
         let reset: Ejector = e.clone()
         reset.ramp = 1u32
@@ -105,13 +105,14 @@ pub fn work(e: Ejector,c: Rules) -> Ejector {
 }
 // Upstream clamps panels after EACH item, including a beam-only launch.
 // This matters when an operator has previously lowered the beam count.
+priv fn java_sum(a: u32,b: u32) -> i32 { ((a.to_u64()+b.to_u64())%4294967296u64).to_u32().to_i32() }
 pub fn finish(s: Sphere,c: Rules,e: Ejector,item: Cargo) -> (Sphere,Ejector) {
     let out: Sphere = s.clone()
     let next: Ejector = e.clone()
     let used: u32 = std.num.min(next.ramp,next.count)
     for i in 0u32..used {
-        out.beams = std.num.min(max_beams(c),out.beams+item.beams)
-        out.sails = std.num.min(capacity(out,c),out.sails+item.sails)
+        out.beams = std.num.min(max_beams(c).to_i32(),java_sum(out.beams,item.beams)).to_u32()
+        out.sails = std.num.min(capacity_bits(out,c).to_i32(),java_sum(out.sails,item.sails)).to_u32()
     }
     next.count -= used
     next.cooldown = 30u32

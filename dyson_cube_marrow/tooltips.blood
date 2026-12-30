@@ -14,9 +14,27 @@ priv fn cargo_tip(hash: u64) -> Option<(str,u32)> {
     }
     .None
 }
-pub fn on_item_tooltip() needs { marrow.Ui, marrow.Assets } {
+pub fn on_item_tooltip() needs { marrow.Ui, marrow.Assets, marrow.WorldRead } {
     let .Some(ctx) = marrow.Ui.tooltip_context() else { return }
     if ctx.kind != marrow.TOOLTIP_KIND_LINES { return }
+    if ctx.meta_id != 0u32 {
+        let n = preview_length(ctx.meta_id)
+        if n > 0u64 {
+            let data = Vec.filled<u8>(n,0u8)
+            if preview_patch(ctx.meta_id,mut data.view_of_mut()) != n { return }
+            if effective_cargo(component_kind(ctx.item_hash),data.view_of()) is .Some(item) {
+                if item.sails.to_i32() > 0i32 {
+                    let sails = item.sails
+                    let _ = marrow.Ui.tooltip_add_line(translated("tooltip.dysoncubeproject.contains_solar_sails","${sails}",""),0x80E6E6FFu32,0u8)
+                }
+                if item.beams.to_i32() > 0i32 {
+                    let beams = item.beams
+                    let _ = marrow.Ui.tooltip_add_line(translated("tooltip.dysoncubeproject.contains_beams","${beams}",""),0x80E6E6FFu32,0u8)
+                }
+            }
+            if ctx.item_hash != prim.id_hash_full("dysoncubeproject:em_railejector_controller") { return }
+        }
+    }
     let .Some((key,n)) = cargo_tip(ctx.item_hash) else { return }
     let _ = marrow.Ui.tooltip_add_line(translated(key,"${n}",""),0x80E6E6FFu32,0u8)
 }

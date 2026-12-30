@@ -41,7 +41,14 @@ priv fn new_scene() -> Scene {
     Scene { pages:empty_pages(),action_seq:0u64,history:Vec.new<ActionStamp>(),pending_requests:Vec.new<MenuRequest>(),slots:Vec.filled<Motion>(128u64,idle_motion()),meshes:[0u32; 6],textures:[0u32; 6],world_epoch:0u64,dim_epoch:0u64,epoch:0u64,parts_ready:false,retry_parts:0u64,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
 }
 priv fn advance_pose(mut v: Motion,w: marrow.WorldInfo) {
-    let angle: f32 = solar_phase(w.day_time)*360.0f32
+    aim_pose(mut v,w,solar_phase(w.day_time)*360.0f32)
+}
+priv fn server_angle(dim: i32,w: marrow.WorldInfo) -> Option<f32> needs { marrow.WorldRead } {
+    if marrow.WorldRead.dimension_sun_angle(dim) is .Some(angle) { return .Some(angle) }
+    let .Some(clock) = pose_clock(dim,w) else { return .None }
+    .Some(solar_phase(clock.day_time)*360.0f32)
+}
+priv fn aim_pose(mut v: Motion,w: marrow.WorldInfo,angle: f32) {
     if v.kind == 2u8 { v.pitch = receiver_angle(angle,v.pitch); return }
     let (pitch,yaw) = rail_angles(angle,v.pitch,v.yaw)
     v.pitch = if w.rain > 0.2f32 { approach_angle(v.pitch,90.0f32) } else { pitch }
@@ -98,7 +105,7 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     let now = marrow.Core.tick()
     if !v.shaped || now != v.stamp+1u64 { v.shaped = publish_shapes(m) }
     v.stamp = now
-    if pose_clock(m.dim,w) is .Some(clock) { advance_pose(mut v,clock) }
+    if server_angle(m.dim,w) is .Some(angle) { aim_pose(mut v,w,angle) }
     if old_pitch != v.pitch || old_yaw != v.yaw {
         if !write_angles(at,m,v.pitch,v.yaw) { return }
     }
@@ -147,7 +154,7 @@ priv fn receive_motion(mut scene: Scene,v: Motion,hint: u64) {
     if empty == n { scene.slots.push(v.clone()) }
     else { let cells = scene.slots.view_of_mut(); cells[empty] = v.clone() }
 }
-priv fn client_motion() needs { marrow.Ui, marrow.Core, marrow.WorldRead, marrow.Net } {
+priv fn client_motion() needs { marrow.Gpu, marrow.Ui, marrow.Core, marrow.WorldRead, marrow.Net } {
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
     refresh_identity(mut lease.value,marrow.WorldRead.world_identity())
@@ -172,7 +179,10 @@ priv fn client_motion() needs { marrow.Ui, marrow.Core, marrow.WorldRead, marrow
         if !(v.pitch >= 0.0f32 && v.pitch <= 360.0f32 && v.yaw >= 0.0f32 && v.yaw <= 180.0f32) { continue }
         if visible_machine(v,dim) { receive_motion(mut lease.value,v,p[1].to_u64()) }
     }
-    if world is .Some(w) { client_cues(lease.value,w) }
+    if world is .Some(w) {
+        client_cues(lease.value,w)
+        redirect_cracks(lease.value,dim)
+    }
 }
 priv fn vec(x: f32,y: f32,z: f32) -> math.V3 { math.V3 { x:x,y:y,z:z } }
 priv fn rotation(axis: math.V3,deg: f32) -> anim.Quat {
@@ -560,4 +570,87 @@ test "an idle rail offers a current pose on every tracking tick" {
         }
         assert count == 6u64
     })
+}
+
+priv fn covers_crack(v: Motion,dim: i32,b: marrow.BreakOverlay) -> bool {
+    if v.dim != dim || v.kind == 0u8 || v.age > 20u32 { return false }
+    structure_child(v.kind == 2u8,b.x-v.x,b.y-v.y,b.z-v.z)
+}
+priv fn redirect_cracks(scene: Scene,dim: i32) needs { marrow.Gpu, marrow.WorldRead } {
+    let entries = [marrow.break_overlay_empty(); 256]
+    let .Some(n) = marrow.WorldRead.breaking_overlays(mut entries) else { return }
+    if n.written == 0u32 { return }
+    let .Some(child) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return }
+    if child == 0u32 || child == marrow.BLOCK_UNLOADED { return }
+    for j in 0u64..n.written.to_u64() {
+        let b = entries[j]
+        if !marrow.WorldRead.is_loaded(dim,b.x >> 4i32,b.z >> 4i32) || marrow.WorldRead.get_block(dim,b.x,b.y,b.z) != child { continue }
+        for i in 0u64..scene.slots.len() {
+            let v = scene.slots.view_of()[i].clone()
+            if covers_crack(v,dim,b) && visible_machine(v,dim) {
+                let _ = marrow.Gpu.retarget_breaking_overlay(b.breaker_id,b.x,b.y,b.z,v.x,v.y,v.z)
+                break
+            }
+        }
+    }
+}
+test "custom server sun angle overrides default time independently of daylight" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_dimension_flags(sim,7i32,marrow.DIM_FLAG_LOADED)
+    marrow.sim_set_dimension_sun_angle(sim,7i32,.Some(402.0f32))
+    provide { marrow.SimHost(sim) } {
+        assert (server_angle(7i32,marrow.world_info_empty()) ?? 0.0f32) == 42.0f32
+    }
+}
+
+test "only live owned footprint cells can forward mining cracks" {
+    let v = idle_motion()
+    v.kind = 2u8
+    v.dim = 4i32
+    v.age = 0u32
+    let b = marrow.break_overlay_empty()
+    b.x = v.x+1i32
+    b.y = v.y+2i32
+    b.z = v.z+1i32
+    assert covers_crack(v,4i32,b) && !covers_crack(v,5i32,b)
+    v.kind = 1u8
+    assert !covers_crack(v,4i32,b)
+    b.x = v.x
+    b.z = v.z
+    assert covers_crack(v,4i32,b)
+    v.age = 21u32
+    assert !covers_crack(v,4i32,b)
+}
+
+test "two simultaneous child cracks redirect independently until cancellation" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    marrow.sim_register_block_state(sim,66u32,"dysoncubeproject:ray_receiver_controller",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    marrow.sim_register_block_state(sim,67u32,"dysoncubeproject:multiblock_structure",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldWrite.set_block(0i32,4i32,60i32,4i32,66u32)
+        marrow.WorldWrite.set_block(0i32,4i32,61i32,4i32,67u32)
+        marrow.WorldWrite.set_block(0i32,4i32,62i32,4i32,67u32)
+    }
+    marrow.sim_set_active_state_domain(sim,marrow.STATE_DOMAIN_CLIENT)
+    marrow.sim_set_breaking_overlay(sim,7i32,4i32,61i32,4i32,2i32)
+    marrow.sim_set_breaking_overlay(sim,8i32,4i32,62i32,4i32,4i32)
+    marrow.sim_set_breaking_overlay(sim,9i32,8i32,62i32,4i32,3i32)
+    let scene = new_scene()
+    let v = idle_motion()
+    v.kind = 2u8
+    v.dim = 0i32
+    v.x = 4i32
+    v.y = 60i32
+    v.z = 4i32
+    v.age = 0u32
+    scene.slots.push(v)
+    provide { marrow.SimHost(sim) } {
+        redirect_cracks(scene,0i32)
+        assert marrow.sim_breaking_redirects(sim).len() == 2u64
+        marrow.sim_set_breaking_overlay(sim,7i32,4i32,61i32,4i32,-1i32)
+        assert marrow.sim_breaking_redirects(sim).len() == 1u64
+    }
 }

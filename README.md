@@ -1,12 +1,12 @@
 # Dyson Cube Project for Marrow
 
-Unofficial alpha port in Blood for Minecraft 26.4.1, Marrow 0.3.26 and Blood 0.0.26. Based on [Innovative Online Industries, Dyson Cube Project 1.0.5](https://github.com/InnovativeOnlineIndustries/Dyson-Cube-Project/tree/13c01e04e324ad08d430a280e045f1399b499e6b) for NeoForge 1.21.1. The original MIT notice is in LICENSE.
+Unofficial alpha port in Blood for Minecraft 26.4.1, Marrow 0.3.27 and Blood 0.0.27. Based on [Innovative Online Industries, Dyson Cube Project 1.0.5](https://github.com/InnovativeOnlineIndustries/Dyson-Cube-Project/tree/13c01e04e324ad08d430a280e045f1399b499e6b) for NeoForge 1.21.1. The original MIT notice is in LICENSE.
 
-## 0.0.3 local development build
+## 0.0.4 local development build
 
-Use Marrow 0.3.26 on both endpoints. Menu v10 requires the same build on both endpoints. This build adds dimension daylight checks, native container drops, command-source feedback, locale-aware readouts and protection against repeated inventory actions. See SOURCE-AUDIT.md for outstanding work.
+Use Minecraft 26.4.1 with Marrow 0.3.27 on both endpoints. Menu v11 requires matching builds. Back up the world before switching. The new cargo format can store an arbitrary item carrying a Dyson component. Do not downgrade a world containing new cargo records. See [the source audit](SOURCE-AUDIT.md) for verification scope.
 
-## 0.0.2 alpha (previous release)
+## Historical 0.0.2 alpha
 
 Both controllers now use their original base models in the chunk renderer. The animated renderer handles the gun, plate, stands and lens separately. It requests missing textures and retries incomplete uploads every 20 ticks. Check both machines after placement and world reload on the launcher.
 
@@ -20,39 +20,39 @@ The sun overlay is intentionally excluded. The projectile texture is missing ups
 
 See [the upstream class audit](SOURCE-AUDIT.md) for file mappings and multiplayer checks.
 
-Estimated standalone implementation is **97.9/100**. Each of the ten areas below has ten points. Scores reflect source coverage and remaining behavior, with partial credit judged per area. Tests, live verification, integrations requiring other mods and the intentionally excluded sun overlay are outside the denominator.
+Estimated standalone implementation is **99.5/100**. Each of the ten areas below has ten points. Scores reflect source coverage and remaining behavior, with partial credit judged per area. Tests, live verification, integrations requiring other mods and the intentionally excluded sun overlay are outside the denominator. The only two quarter-point deductions cover interruption during external energy transfers and exact client-level random-stream identity. The six newly available SDK features are implemented. The deliberately excluded upstream texture omission has no weight.
 
 | Area | Points | Implemented | Remaining |
 | --- | ---: | --- | --- |
 | Content | 10 | Four components, two controller items, three blocks, creative tab, six recipes, tags, six languages and original machine assets | Verify data pack loading on 26.4.1 |
-| Multiblocks | 9.5 | Clearance, UUID binding, claims, rollback, loaded footprints, owned child forwarding and two-way teardown, clipped controller and child shapes, child pick item | Check live empty shape fallback and forward break overlay. Directory now grows without renumbering old records |
-| Sphere and configuration | 9.5 | Indexed UUID and named records, detached generation, seven server settings | Legacy enumeration, extreme integer values and custom dimension clocks |
-| Ejector | 9.75 | Titanium work/reset order, cooldown, ramp, launch, component-preserving cargo, bottom item insertion and extraction, bottom FE input and upper child FE | Custom Dyson attachment overrides and custom clock angles |
+| Multiblocks | 10 | Clearance, UUID binding, claims, rollback, loaded footprints, owned child forwarding and two-way teardown, clipped controller and child shapes, child pick item. Client mining redirects for loaded child cells | Verify empty selection and crack placement in-game |
+| Sphere and configuration | 10 | Indexed UUID and named records, detached generation, seven server settings. One-time paged UUID and named-record recovery, signed arithmetic and server solar angles | Invalid or oversized catalogs stop safely |
+| Ejector | 10 | Titanium work/reset order, cooldown, ramp, launch, component-preserving cargo, bottom item insertion and extraction, bottom FE input and upper child FE. Effective item defaults, overrides, tombstones and non-Dyson carriers | Compare custom stack behavior in a live host |
 | Receiver | 9.75 | Dimension daylight, verified transparent column, weather, recoverable sphere-to-receiver transfers, reserved downward output and partial refunds and extractable bottom port | Interruption during external FE delivery |
-| Inventory and menu | 9.9 | Original 176×184 atlas, information panel, energy/progress, inventory display, vanilla item hover tooltips, Shift-click quick move, left/right split, plain and bounded component stack swaps and double-click collection, drag, centered translated titles, creative Pick Block, mapped hotbar and offhand swaps, cursor recovery and subscription buttons | Previews over 256 KiB and live tint/hover comparison |
+| Inventory and menu | 10 | Original 176×184 atlas, information panel, energy/progress, inventory display, vanilla item hover tooltips, Shift-click quick move, left/right split, plain and bounded component stack swaps and double-click collection, drag, centered translated titles, creative Pick Block, mapped hotbar and offhand swaps, cursor recovery and subscription buttons. Temporary owner-only previews through 1 MiB per stack | Compare live tint and hover placement |
 | Multiplayer | 10 | Session generation, sender identity, reach, loaded raycast, permissions, owner check, bounded requests, tick-driven replies, generation-aware cursor recovery and targeted viewer closure, per-open reply tokens and four-tick sphere updates | Verify chunk entry under latency and dense builds |
 | Machine rendering | 9.75 | Two static bases and four instanced parts, saved angles, world-frame interpolation, pivot transforms, rain tracking, packed light and chunk-tracked poses with two-box placement hologram, charge arcs, launch beam and shock rings | Exact level random stream unavailable |
 | Audio and advancements | 10 | Two sound registrations, client-timed positional cues, recipe unlocks, root and six explicit-subscription milestones every 200 overworld ticks | Verify live resource reload behavior |
-| Operator commands | 9.75 | Level-four set/add for beams and panels, signed deltas, quoted IDs and indexed UUID and named suggestions | Host suggestion limits |
+| Operator commands | 10 | Level-four set/add for beams and panels, signed deltas, quoted IDs and indexed UUID and named suggestions. Permission-checked prefix queries filter before truncation | Host accepts 128 replies of 128 bytes per query |
 
 ## Differences and limitations
 
 - The original projectile references missing textures/block/cannon.png. The [official 1.0.5 JAR](https://www.curseforge.com/minecraft/mc-mods/dyson-cube-project/files/8082907) also references block/cannon without supplying that PNG. Its model remains in pending-models outside the pack. No replacement was invented. The sun overlay and associated shader are deliberately excluded. Physical tracking and daylight remain enabled.
 - Dyson records a pending update before changing a sphere and its machine. The stable SDK exposes separate save, player slot and world write calls. No atomic commit across these operations has been established. Rejected writes have recovery paths, but process interruption or secondary failures can lose or duplicate items or energy. Unrecognized metadata is refused. Cargo recovery delegates a whole stack to vanilla container drops and attempts to restore the previous record on refusal. Sky checks use the top of the verified structure column because SimHost counts all non-air blocks as opaque.
-- The GUI uses the server menu position and session, rechecks both the controller and the actual hit cell and resolves the sphere on the server. Menu protocol v10 sends a one-byte action, four-byte generation, optional eight-byte action data and an eight-byte per-open echo token. Mutations append an eight-byte sequence number. The token rejects delayed replies and conveys no authority. Actions 116–152 collect matching items with equivalent components from an emptied slot, partial stacks first. Drag masks are restricted to 37 slots. Actions 153–162 carry the hovered slot for hotbar and offhand swaps. Action 163 clones the hovered stack only for creative players with an empty cursor. The server reads the source and stack limit. The 43-byte pose_v4 snapshot carries the saved launch tick, charge progress and monotonic server tick. Active slots reject older and duplicate snapshots. Both machines send a 43-byte pose to tracking players every server tick. At 20 TPS this costs 860 payload bytes per second per tracked machine before framing. They expire after twenty ticks. The GUI polls while open. Full 58-byte replies include sphere data on initial sync and every fourth overworld tick. Compact 34-byte replies retain live energy, progress, inventory and cursor updates. Use matching builds on both endpoints. Exact in-game ray targeting, cursor handling and live callback order remain unverified.
+- The GUI uses the server menu position and session, rechecks both the controller and the actual hit cell and resolves the sphere on the server. Menu protocol v11 sends a one-byte action, four-byte generation, optional eight-byte action data and an eight-byte per-open echo token. Mutations append an eight-byte sequence number. The token rejects delayed replies and conveys no authority. Actions 116–152 collect matching items with equivalent components from an emptied slot, partial stacks first. Drag masks are restricted to 37 slots. Actions 153–162 carry the hovered slot for hotbar and offhand swaps. Action 163 clones the hovered stack only for creative players with an empty cursor. The server reads the source and stack limit. The 43-byte pose_v4 snapshot carries the saved launch tick, charge progress and monotonic server tick. Active slots reject older and duplicate snapshots. Both machines send a 43-byte pose to tracking players every server tick. At 20 TPS this costs 860 payload bytes per second per tracked machine before framing. They expire after twenty ticks. The GUI polls while open. Full 58-byte replies include sphere data on initial sync and every fourth overworld tick. Compact 34-byte replies retain live energy, progress, inventory and cursor updates. Use matching builds on both endpoints. Exact in-game ray targeting, cursor handling and live callback order remain unverified.
 - Source-limited and SDK-sensitive work is listed separately from unfinished implementation. No blanket SDK block is assumed.
 
 ## Save migration and compatibility
 
 - The sphere catalog stores up to 1,024 pages of 64 references. Each full page implies a possible successor. UUID records and quoted operator names have separate identity checks. The SDK accepts at most 128 command suggestions per player and argument.
-- Existing controllers register their sphere IDs on world load. An older detached record has no enumerable ID in the previous save format. It enters the catalog when bound to a machine or written through an operator command. Keep a backup before trying the new save format.
+- On first load the migration scans pages of owned blob keys, checks each identity and key, then indexes detached sphere records. A completion marker is written last. Failed passes can retry without duplicating records.
 - Receiver balances migrate out of the shared directory into identity-checked records. A completed migration clears the old amount and marks the slot. Older builds cannot read the separate balance. Partial downstream acceptance refunds the difference against the latest persisted balance. A crash between external writes is still a risk.
-- Menu v10 keeps canonical item data on the server. Only the owning viewer receives host-filtered previews. Each stored patch and each preview is limited to 256 KiB. The server refuses unsupported or lossy storage before moving items. Large previews arrive one page per poll. Both icons update together after validation. Unchanged items use a 66-byte reply. Cursor saves alternate between two records to preserve the previous state through a failed swap.
-- Vanilla Nether and End poses use the source fixed times of 18,000 and 6,000. Their fixed clocks do not enable daylight production. Unknown custom clocks remain unresolved. Client world or dimension epoch changes clear pending menu actions, poses and effect timing. Mesh handles follow the separate appearance epoch.
+- Menu v11 keeps canonical item data on the server. Only the owning viewer receives host-filtered previews. Each stored patch and each preview is limited to 1 MiB. The server refuses unsupported or lossy storage before moving items. Large previews arrive one page per poll. Both icons update together after validation. Unchanged items use a 66-byte reply. Cursor saves alternate between two records to preserve the previous state through a failed swap.
+- The server queries the loaded dimension for its effective solar angle and daylight separately. The known vanilla clock fallback preserves fixed Nether and End poses. Unknown clocks without an angle cannot authorize a launch.
 
 ## Local development after 0.0.1
 
-Use matching development builds on both endpoints. The local script targets Marrow 0.3.26 and uses build/tools326 for the SDK and runtime and Blood 0.0.26 in build/tools326/blood/bin. It writes build/dyson-dev326.clot. The registry builds its own platform binaries from the source and asset layers.
+Use matching development builds on both endpoints. The local script targets Marrow 0.3.27 and uses build/tools327 for the SDK and runtime and Blood 0.0.27 in build/tools327/blood/bin. It writes build/dyson-dev327.clot. The registry builds its own platform binaries from the source and asset layers.
 
 Back up your world before trying the development build. The first 128 directory records retain their offsets. When all slots are occupied, placement appends another 128 records within the SDK save payload limit. An extended directory cannot be opened by the alpha. The client uses visible controller coordinates to distinguish tracking updates with the same slot hint.
 
@@ -74,7 +74,7 @@ The server reads config/dyson-cube-marrow/Config.json at world load. The optiona
 
 ## Validation
 
-Run `marrow test ./dyson_cube_marrow --all-errors`, `marrow check ./dyson_cube_marrow --strict-wiring` and `./Test-Models.ps1` with the pinned tools. The latter copies source into build/model-tests and adds one generated geometry test per original machine part. The combined 67 tests include 61 core tests and six geometry checks. They cover session rejection, subscribe/unsubscribe, protected child interaction, shared power, interrupted work, cargo retry, quick move, config reload, milestones, angle pivots and expected mesh vertex/index counts. The local output is build/dyson-machines.clot.
+Run `./Build-Local.ps1` with the isolated toolchain above. It runs the core suite, six generated geometry checks, strict wiring and asset checks, and a release build. The final step verifies six embedded SPIR-V modules byte for byte.
 
 No live Minecraft, multiplayer, restart or screenshot comparison has been performed. Before gameplay, check both controllers across chunk boundaries and restarts, all faces for ports, removal with full cargo, two viewers with different permissions, repeated screen opens, the appearance of all moving parts, weather changes, audio timing and advancement unlocks. This is a development checkpoint.
 
@@ -83,8 +83,8 @@ No live Minecraft, multiplayer, restart or screenshot comparison has been perfor
 The original Dyson code and assets retain their MIT attribution in LICENSE. The separate GUI atlas at dyson_cube_marrow/assets/dysoncubeproject/textures/gui/sprites/titanium.png is an unmodified copy of assets/titanium/textures/gui/background.png from [Titanium 1.21-4.0.40](https://maven.blamejared.com/com/hrznstudio/titanium/1.21-4.0.40/), copyright 2025 Horizon Studio. Its LGPL v3 notice is in LICENSE-Titanium.txt. No Titanium executable is bundled.
 
 
-### Local 0.3.19 checkpoint
+### Local upgrade checks
 
-Menu v10 and pose_v4 require matching development builds. Back up the world before testing. Older builds cannot read extended cargo lengths. Test named cargo through split, merge, disconnect, reload and teardown. Confirm a private loot seed survives on the server and is absent from client previews.
+Menu v11 and pose_v4 require matching development builds. Back up the world before testing. Older builds cannot read extended cargo lengths. Test named cargo through split, merge, disconnect, reload and teardown. Confirm a private loot seed survives on the server and is absent from client previews.
 
 Generation follows signed Java multiplication and refill. Negative balances cannot supply energy. This deliberately avoids reproducing negative transfers. The absent upstream projectile texture is excluded from scoring. In-world verification is pending.

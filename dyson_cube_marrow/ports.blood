@@ -24,7 +24,7 @@ priv fn rail_view(b: [u8],domain: u64) -> marrow.PortSlotView needs { marrow.Sav
     } else {
         v.capacity = rail_space_limit(b).to_i64()
         v.amount = b[40].to_i64()
-        if v.amount > 0i64 { v.resource_hash = prim.id_hash_full(rail_id(b[41])) }
+        if v.amount > 0i64 { v.resource_hash = rail_hash(b) }
     }
     v
 }
@@ -52,7 +52,7 @@ pub fn on_port_io() -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldW
         if expected == 0u32 || child == 0u32 || state != expected || !intact { return false }
         let .Some(b_rail_buf) = read_rail(at,m) else { return false }
         if r.op == marrow.PORT_IO_OP_INSERT && r.domain == marrow.PORT_DOMAIN_ITEM && r.meta_id != 0u32 {
-            b_rail_buf = copy_record(b_rail_buf.view_of(),RAIL_MAX)
+            b_rail_buf = copy_record(b_rail_buf.view_of(),cargo_capacity(r.meta_id))
         }
         let b = b_rail_buf.view_of_mut()
         if r.op == marrow.PORT_IO_OP_QUERY {

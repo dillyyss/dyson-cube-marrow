@@ -27,31 +27,22 @@ priv fn sphere_text(hi: u64,lo: u64) -> str {
     }
     std.text.from_utf8_slice(out.view_of()) catch { _ => "" }
 }
-priv fn suggest_spheres() needs { marrow.Save, marrow.Core, marrow.WorldRead } {
-    if marrow.Core.tick()%40u64 != 0u64 { return }
-    let ids: [u32; 1024] = [0u32; 1024]
-    let n = std.num.min(1024u32,marrow.WorldRead.player_list(mut ids))
-    if n == 0u32 { return }
-    let names = catalog_words()
-    for i in 0u64..n.to_u64() {
-        if ids[i] == 0u32 { continue }
-        refresh_suggestions(ids[i],marrow.WorldRead.player_perm_level(ids[i]),names)
-    }
-}
-priv fn refresh_suggestions(player: u32,level: u8,names: str) needs { marrow.Core } {
-    if player == 0u32 { return }
-    let _ = marrow.Core.command_suggestions_set("dysoncubeproject","sphereId",player,if level == 4u8 { names } else { "" })
-}
-test "operator demotion clears private sphere completions without changing another operator" {
+test "prefix completion is scoped to the requesting operator with no stale reply after demotion" {
     let sim = marrow.sim_new()
     defer { marrow.sim_close(move sim) }
     provide { marrow.SimHost(sim) } {
-        refresh_suggestions(7u32,4u8,"alpha")
-        refresh_suggestions(8u32,4u8,"alpha")
-        assert marrow.sim_command_suggestions_get(sim,"dysoncubeproject","sphereId",7u32) is .Some(_)
-        refresh_suggestions(7u32,3u8,"beta")
-        assert marrow.sim_command_suggestions_get(sim,"dysoncubeproject","sphereId",7u32).is_none()
-        assert marrow.sim_command_suggestions_get(sim,"dysoncubeproject","sphereId",8u32) is .Some(_)
+        assert apply_operator(4u8,"dysoncubeproject set beams 'Alpha Base' 2").is_some()
+        for level in [4u32,3u32,4u32] {
+            let .Some(ev) = marrow.command_suggest_event("dysoncubeproject set beams","sphereId","Al",7u32,level,true) else { assert false; return }
+            marrow.sim_raise_command_suggest(sim,ev)
+            on_command_suggest(ev)
+            let reply = marrow.sim_end_command_suggest(sim)
+            if level == 3u32 { assert reply.is_none() }
+            else {
+                let .Some(entries) = reply else { assert false; return }
+                assert entries.len() == 1u64 && entries.view_of()[0] == "\"Alpha Base\""
+            }
+        }
     }
 }
 priv fn command_tokens(src: str) -> Option<[str; 5]> {

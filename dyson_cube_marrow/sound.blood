@@ -5,7 +5,7 @@ priv fn ray_due(x: i32,y: i32,z: i32,w: marrow.WorldInfo) -> bool {
     let packed: i64 = (x.to_i64() << 38i64) | ((z.to_i64() & 67108863i64) << 12i64) | (y.to_i64() & 4095i64)
     (w.game_time%340i64+packed%340i64)%340i64 == 0i64 && w.day_time%24000i64 < 12000i64 && w.rain <= 0.2f32
 }
-pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Net, marrow.WorldRead } {
+pub fn on_client_tick() needs { marrow.Gpu, marrow.Core, marrow.Ui, marrow.Net, marrow.WorldRead } {
     poll_panel()
     client_motion()
 }

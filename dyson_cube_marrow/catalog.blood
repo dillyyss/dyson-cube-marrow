@@ -81,7 +81,23 @@ priv fn generate_index(c: Rules) needs { marrow.Save } {
     }
 }
 
-priv fn catalog_words() -> str needs { marrow.Save } {
+priv fn catalog_words() -> str needs { marrow.Save } { filtered_words("") }
+priv fn prefix_matches(name: str,prefix: str) -> bool {
+    if prefix.len() > name.len() { return false }
+    for j in 0u64..prefix.len() {
+        let a = name.byte(j)
+        let b = prefix.byte(j)
+        if a >= 65u8 && a <= 90u8 { a += 32u8 }
+        if b >= 65u8 && b <= 90u8 { b += 32u8 }
+        if a != b { return false }
+    }
+    true
+}
+pub fn on_command_suggest(ev: marrow.CommandSuggestEvent) needs { marrow.Core, marrow.Save } {
+    if ev.permission_level != 4u32 || marrow.command_suggest_argument(ev) != "sphereId" { return }
+    let _ = marrow.Core.command_suggest_reply(filtered_words(marrow.command_suggest_prefix(ev)))
+}
+priv fn filtered_words(prefix: str) -> str needs { marrow.Save } {
     let words = std.bytes.Bytes.new()
     let added = 0u32
     for page in 0u32..1024u32 {
@@ -93,6 +109,7 @@ priv fn catalog_words() -> str needs { marrow.Save } {
             let name: str = ""
             if b[p] == 1u8 {
                 let .Some(raw) = indexed_name(hi) else { continue }
+                if !prefix_matches(raw,prefix) { continue }
                 let escaped = std.bytes.Bytes.new()
                 escaped.push_byte(34u8)
                 let valid = true
@@ -110,6 +127,7 @@ priv fn catalog_words() -> str needs { marrow.Save } {
                 let .Some((_,exists)) = record_read(hi,lo,1u32) else { continue }
                 if !exists { continue }
                 name = sphere_text(hi,lo)
+                if !prefix_matches(name,prefix) { continue }
             }
             for j in 0u64..name.len() { words.push_byte(name.byte(j)) }
             words.push_byte(10u8)
@@ -162,4 +180,77 @@ test "named operator spheres regenerate separately and preserve quoted suggestio
         assert wire.get_u32_le(b,16u64) == 60u32
         assert catalog_words() == "\"alpha two\"\n"
     }
+}
+
+// Save writes invalidate enumeration cursors. Collect verified identities
+// first, then update the secondary index. A retry never edits sphere data.
+priv struct LegacySphere { pub kind: u8
+    pub hi: u64
+    pub lo: u64
+}
+priv fn discover_spheres() -> bool needs { marrow.Save } {
+    let cursor = marrow.SaveBlobKeysCursor.start()
+    let keys = [0u64;256]
+    let found = Vec.new<LegacySphere>()
+    for page in 0u32..4096u32 {
+        let result = marrow.Save.list_blob_keys(cursor,mut keys)
+        if result.status != marrow.SAVE_BLOB_KEYS_OK && result.status != marrow.SAVE_BLOB_KEYS_END { return false }
+        for j in 0u64..result.count.to_u64() {
+            let key = keys[j]
+            let b = [0u8;40]
+            let n = marrow.Save.load_blob(key,mut b)
+            if n < -1i64 { return false }
+            if n == 40i64 && wire.get_u32_le(b,0u64) == 0x01435044u32 && wire.get_u32_le(b,4u64) == 1u32 {
+                let hi = wire.get_u64_le(b,8u64)
+                let lo = wire.get_u64_le(b,16u64)
+                if (hi != 0u64 || lo != 0u64) && record_key(hi,lo,1u32) == key {
+                    found.push(LegacySphere {kind:0u8,hi:hi,lo:lo})
+                }
+            } else if n == 536i64 && indexed_name(key).is_some() {
+                found.push(LegacySphere {kind:1u8,hi:key,lo:0u64})
+            }
+            if found.len() > 65536u64 { return false }
+        }
+        if result.status == marrow.SAVE_BLOB_KEYS_END {
+            for i in 0u64..found.len() {
+                let id = found.view_of()[i]
+                if !catalog_add(id.kind,id.hi,id.lo) { return false }
+            }
+            return true
+        }
+        cursor = result.next_cursor
+    }
+    false
+}
+test "multi-page discovery validates identities and filters before the suggestion limit" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        for i in 1u64..130u64 {
+            let .Some((record,_)) = record_read(3u64,i,1u32) else { assert false; return }
+            assert marrow.Save.save_blob(record_key(3u64,i,1u32),record)
+            assert marrow.Save.save_blob(i,record)
+        }
+        assert discover_spheres()
+        let .Some((_,last)) = catalog_page(2u32) else { assert false; return }
+        assert last == 1u64
+        let .Some(data) = named_record("Zeta Station") else { assert false; return }
+        assert marrow.Save.save_blob(prim.id_hash_full("dysoncubeproject/named/Zeta Station"),data)
+        assert migrate_legacy_catalog() && migrate_legacy_catalog()
+        assert filtered_words("zeT") == "\"Zeta Station\"\n"
+        let .Some((_,count)) = catalog_page(2u32) else { assert false; return }
+        assert count == 2u64
+    }
+}
+
+// Set the marker only after every recovered entry is durable in the save
+// service. On a partial write, catalog_add is safe to repeat on next load.
+priv fn migrate_legacy_catalog() -> bool needs { marrow.Save } {
+    let key = prim.id_hash_full("dysoncubeproject/migration/detached/v1")
+    let marker = [0u8;4]
+    let n = marrow.Save.load_blob(key,mut marker)
+    if n == 4i64 { return wire.get_u32_le(marker,0u64) == 0x314D4349u32 }
+    if n != -1i64 || !discover_spheres() { return false }
+    wire.put_u32_le(mut marker,0u64,0x314D4349u32)
+    marrow.Save.save_blob(key,marker)
 }

@@ -20,15 +20,16 @@ priv fn read_rail(at: u64,m: Machine) -> Option<Vec<u8>> needs { marrow.Save } {
     let b = store.view_of()
     if wire.get_u64_le(b,56u64) != rail_key(at) { return .None }
     let n = rail_patch_len(b)
-    if n > ICON_MAX || size.to_u64() != rail_offset(b)+n { return .None }
+    if n > ICON_MAX || size.to_u64() != rail_size(b) { return .None }
     if n != 0u64 {
         if b[40] == 0u8 || n <= 12u64 { return .None }
         let patch = b[rail_offset(b)..rail_offset(b)+n]
-        if std.hash.xxh64(patch,0u64).to_u32() != wire.get_u32_le(b,44u64) || b[40] > patch_stack_limit(patch) { return .None }
+        if std.hash.xxh64(b[rail_offset(b)..rail_size(b)],0u64).to_u32() != wire.get_u32_le(b,44u64) || b[40] > rail_space_limit(b) || !cargo_patch_supported(patch) { return .None }
     }
+    if b[41] == 5u8 && (rail_hash(b) == 0u64 || rail_item_max(b) > 99u8 || rail_cargo(b).is_none()) { return .None }
     let v: Machine = machine_at(b,0u64)
     if b[0] != 1u8 || v.dim != m.dim || v.x != m.x || v.y != m.y || v.z != m.z || v.hi != m.hi || v.lo != m.lo { return .None }
-    if b[1] > 64u8 || b[2] > 30u8 || b[3] >= 120u8 || b[40] > 64u8 || b[41] > 4u8 || (b[40] == 0u8) != (b[41] == 0u8) { return .None }
+    if b[1] > 64u8 || b[2] > 30u8 || b[3] >= 120u8 || b[40] > 64u8 || b[41] > 5u8 || (b[40] == 0u8) != (b[41] == 0u8) { return .None }
     if wire.get_u32_le(b,20u64) > 2147483647u32 { return .None }
     .Some(move store)
 }
@@ -45,8 +46,8 @@ priv fn rail_io(mut b: [u8],r: marrow.PortIoRequest,c: Rules) -> i64 {
     // The down-facing capability returns InventoryComponent directly. Its
     // extractItem delegates to ItemStackHandler independently of the input filter.
     if r.op == marrow.PORT_IO_OP_EXTRACT {
-        if r.domain != marrow.PORT_DOMAIN_ITEM || b[40] == 0u8 || b[41] == 0u8 || b[41] > 4u8 { return 0i64 }
-        if r.resource_hash != prim.id_hash_full(rail_id(b[41])) { return 0i64 }
+        if r.domain != marrow.PORT_DOMAIN_ITEM || b[40] == 0u8 || b[41] == 0u8 || b[41] > 5u8 { return 0i64 }
+        if r.resource_hash != rail_hash(b) { return 0i64 }
         let n = std.num.min(r.amount,b[40].to_i64())
         if !r.simulate {
             b[40] -= n.to_u8()
@@ -64,6 +65,13 @@ priv fn rail_io(mut b: [u8],r: marrow.PortIoRequest,c: Rules) -> i64 {
         return n
     }
     if r.domain != marrow.PORT_DOMAIN_ITEM { return 0i64 }
+    if b[41] == 5u8 {
+        if rail_hash(b) != r.resource_hash { return 0i64 }
+        let n = std.num.min(r.amount,rail_space_limit(b).to_i64()-b[40].to_i64())
+        if n <= 0i64 { return 0i64 }
+        if !r.simulate { b[40] += n.to_u8() }
+        return n
+    }
     for k in 1u32..5u32 {
         if prim.id_hash_full(rail_id(k.to_u8())) != r.resource_hash { continue }
         if b[41] != 0u8 && b[41] != k.to_u8() { return 0i64 }
@@ -75,12 +83,12 @@ priv fn rail_io(mut b: [u8],r: marrow.PortIoRequest,c: Rules) -> i64 {
 }
 // Titanium 1.21-4.0.40 ProgressBarComponent.tickBar increments by one,
 // runs work, resets progress, then finishes. ServerTick decrements cooldown last.
-priv fn rail_step(mut b: [u8],s: Sphere,w: marrow.WorldInfo,sky: bool,day: bool,c: Rules) -> Option<Sphere> {
+priv fn rail_step(mut b: [u8],s: Sphere,w: marrow.WorldInfo,sky: bool,day: bool,angle: f32,c: Rules) -> Option<Sphere> {
 
     if b[2] > 0u8 { b[2] -= 1u8; b[3] = 0u8; return .None }
-    let .Some(item) = cargo(rail_id(b[41])) else { b[3] = 0u8; return .None }
+    let .Some(item) = rail_cargo(b) else { b[3] = 0u8; return .None }
     let e: Ejector = Ejector { ramp: b[1].to_u32(), cooldown: 0u32, energy: wire.get_u32_le(b,20u64), count: b[40].to_u32() }
-    let (checked,ok) = can_increase(s,c,e,item,!day,w.rain > 0.2f32,sky,solar_phase(w.day_time)*360.0f32)
+    let (checked,ok) = can_increase(s,c,e,item,!day,w.rain > 0.2f32,sky,angle)
     b[1] = checked.ramp.to_u8()
     if !ok { b[3] = 0u8; return .None }
     let paid: Ejector = work(checked,c)
@@ -103,14 +111,14 @@ priv fn run_rail(at: u64,m: Machine,c: Rules) needs { marrow.Save, marrow.WorldR
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return }
     let .Some(s) = load_sphere(m.hi,m.lo) else { return }
     let sky: bool = marrow.WorldRead.sees_sky(m.dim,m.x,m.y+2i32,m.z)
-    // Daylight alone cannot supply the sun angle of an unknown dimension clock.
-    let clock = pose_clock(m.dim,w)
-    let day = clock.is_some() && (marrow.WorldRead.dimension_is_day(m.dim) ?? false)
-    let completed: Option<Sphere> = rail_step(mut b,s,clock ?? w,sky,day,c)
+    let angle = server_angle(m.dim,w)
+    let day = angle.is_some() && (marrow.WorldRead.dimension_is_day(m.dim) ?? false)
+    let completed: Option<Sphere> = rail_step(mut b,s,w,sky,day,angle ?? 0.0f32,c)
+
     if completed is .Some(out) {
         let n = rail_patch_len(b)
         if n > ICON_MAX || b[40] > rail_space_limit(b) { return }
-        let _ = commit_pair(at,m,s,out,b[0u64..rail_offset(b)+n])
+        let _ = commit_pair(at,m,s,out,b[0u64..rail_size(b)])
     } else { let _ = save_rail(at,b) }
 }
 
@@ -135,15 +143,15 @@ test "filter, dry runs, warmup, cooldown and actual beam launch" {
     let w: marrow.WorldInfo = marrow.world_info_empty()
     w.day_time = 3000i64
     let s: Sphere = empty_sphere()
-    let _ = rail_step(mut b,s,w,true,true,defaults())
+    let _ = rail_step(mut b,s,w,true,true,solar_phase(w.day_time)*360.0f32,defaults())
     assert b[3] == 1u8
-    let _ = rail_step(mut b,s,w,false,true,defaults())
+    let _ = rail_step(mut b,s,w,false,true,solar_phase(w.day_time)*360.0f32,defaults())
     assert b[3] == 0u8
-    for i in 0u32..120u32 { let _ = rail_step(mut b,s,w,true,true,defaults()) }
+    for i in 0u32..120u32 { let _ = rail_step(mut b,s,w,true,true,solar_phase(w.day_time)*360.0f32,defaults()) }
     assert b[1] == 1u8 && b[2] == 29u8 && b[40] == 1u8
-    for i in 0u32..148u32 { let _ = rail_step(mut b,s,w,true,true,defaults()) }
+    for i in 0u32..148u32 { let _ = rail_step(mut b,s,w,true,true,solar_phase(w.day_time)*360.0f32,defaults()) }
     assert b[3] == 119u8
-    let .Some(out) = rail_step(mut b,s,w,true,true,defaults()) else { assert false; return }
+    let .Some(out) = rail_step(mut b,s,w,true,true,solar_phase(w.day_time)*360.0f32,defaults()) else { assert false; return }
     assert out.beams == 4u32 && b[40] == 0u8 && b[41] == 0u8
     assert wire.get_u32_le(b,20u64) == 395200u32
 }
@@ -153,7 +161,7 @@ priv fn recover_cargo(at: u64,m: Machine) -> bool needs { marrow.Core, marrow.Sa
     let b = b_rail_buf.view_of_mut()
     if b[40] == 0u8 { return true }
     let .Some(meta) = rail_meta(b) else { return false }
-    let stack = marrow.StackHandle { key:resource.key_from_bits(prim.id_hash_full(rail_id(b[41]))),amount:b[40].to_i64(),aux_val:meta.to_u64() }
+    let stack = marrow.StackHandle { key:resource.key_from_bits(rail_hash(b)),amount:b[40].to_i64(),aux_val:meta.to_u64() }
     let cleared_buf = copy_record(b,0u64)
     let cleared = cleared_buf.view_of_mut()
     cleared[40] = 0u8

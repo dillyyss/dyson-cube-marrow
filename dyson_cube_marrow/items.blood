@@ -27,9 +27,16 @@ pub fn register_content(mut builder: content.ContentPackBuilder) {
     }
     content.ContentPackBuilder.add_sound(mut builder,ns,"ray","dysoncubeproject.subtitle.ray",sound)
     content.ContentPackBuilder.add_sound(mut builder,ns,"railgun","dysoncubeproject.subtitle.railgun",sound)
+    let _ = content.ContentPackBuilder.add_int_component_unbounded(mut builder,ns,"sphere_component_solar_sail")
+    let _ = content.ContentPackBuilder.add_int_component_unbounded(mut builder,ns,"sphere_component_beam")
     let ids: [str; 4] = ["solar_sail","solar_sail_package","beam","beam_package"]
     for i in 0u64..4u64 {
         content.ContentPackBuilder.add_item_in_tab(mut builder,ns,ids[i],component_item(),ns,"main")
+        let path = ids[i]
+        let id = "dysoncubeproject:${path}"
+        let .Some(d) = cargo(id) else { continue }
+        let _ = content.ContentPackBuilder.add_item_int_component_default(mut builder,id,SAIL_KEY,d.sails.to_i32())
+        let _ = content.ContentPackBuilder.add_item_int_component_default(mut builder,id,BEAM_KEY,d.beams.to_i32())
     }
 }
 
@@ -89,6 +96,8 @@ test "content table uses iron sounds and pickaxe-only mining tags with ejector t
     let bytes = b.finish_checked().unwrap_or(Vec.new<u8>())
     let raw = bytes.view_of()
     let ids: [str;6] = ["em_railejector_controller","ray_receiver_controller","beam","solar_sail","beam_package","solar_sail_package"]
+    let view = content.ContentPackView.open(raw) catch { _ => { assert false; return } }
+    assert view.int_component_count() == 2u32 && view.item_int_comp_default_count() == 8u32
     let .Some(tab) = content.find_creative_tab(raw,content.id_hash("dysoncubeproject","main")) else { assert false; return }
     assert tab.icon_item_id == block_rank(ids,ids[0])
     let paths: [str;3] = ["em_railejector_controller","ray_receiver_controller","multiblock_structure"]

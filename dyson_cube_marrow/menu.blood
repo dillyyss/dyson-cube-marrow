@@ -174,7 +174,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             req = action.bytes.clone()
             sender = action.sender
         } else {
-            let .Some((who,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_request_v10"),mut req) else { break }
+            let .Some((who,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_request_v11"),mut req) else { break }
             if n == 0u32 || who == 0u32 { continue }
             if req[0] == 0u8 && n == 21u32 { ack = wire.get_u64_le(req,13u64) }
             else if req[0] == 0u8 && n == 25u32 {
@@ -253,7 +253,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             cargo_len = preview_length(meta)
             if cargo_len == 0u64 { continue }
         }
-        let packet = Vec.filled<u8>(64u64+room+cargo_len,0u8)
+        let packet = Vec.filled<u8>(72u64+room+cargo_len,0u8)
         let p = packet.view_of_mut()
         p[40] = held[24]
         p[41] = held[25]
@@ -277,7 +277,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             if held[25] == 5u8 { wire.put_u64_le(mut p,18u64,held_hash(held)) }
             wire.put_u64_le(mut p,26u64,token)
             let end = 34u64
-            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v10"),p[0u64..end])
+            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v11"),p[0u64..end])
             continue
         }
         if held[25] == 5u8 { wire.put_u64_le(mut p,42u64,held_hash(held)) }
@@ -296,6 +296,10 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         }
         if cargo_len > 0u64 {
             p[4] = p[4] | 64u8
+            if p[7] == 5u8 {
+                wire.put_u64_le(mut p,len,rail_hash(cargo_buf.view_of()))
+                len += 8u64
+            }
             if preview_patch(cargo_id,mut p[len..len+cargo_len]) != cargo_len { continue }
             len += cargo_len
             if cargo_len >= 65535u64 {
@@ -311,9 +315,9 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         if size > 32828u64 {
             let frame = [0u8;32828]
             let used = icon_page(p[0u64..size],partial,offset,mut frame)
-            if used > 0u64 { let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v10"),frame[0u64..used]) }
+            if used > 0u64 { let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v11"),frame[0u64..used]) }
         } else {
-            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v10"),p[0u64..size])
+            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v11"),p[0u64..size])
         }
     }
     lease.value.pending_requests = move pending
@@ -365,7 +369,7 @@ test "structure activation resolves the owned controller and server checks reach
     }
     let session = marrow.PlayerOpenMenu { owner_mod_hash:prim.id_hash_full("dyson-cube-marrow"),screen_id:MACHINE_SCREEN,is_vanilla_container:false,has_pos:true,dim:0i32,x:4i32,y:60i32,z:4i32,session_gen:27u32 }
     assert marrow.sim_set_player_open_menu(sim,1u32,.Some(session))
-    let channel = prim.id_hash_full("dysoncubeproject:menu_request_v10")
+    let channel = prim.id_hash_full("dysoncubeproject:menu_request_v11")
     marrow.sim_push_packet(sim,channel,1u32,[1u8,26u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
         let _ = on_server_tick()
@@ -395,7 +399,7 @@ test "structure activation resolves the owned controller and server checks reach
         panel.token = 1u64
         let replies = 0u32
         for i in 0u64..st.sent.len() {
-            if st.sent[i].channel != prim.id_hash_full("dysoncubeproject:menu_v10") { continue }
+            if st.sent[i].channel != prim.id_hash_full("dysoncubeproject:menu_v11") { continue }
             let bytes = st.sent[i].payload.view_of()
             if replies == 0u32 { assert bytes.len() == 58u64 } else { assert bytes.len() == 34u64 }
             assert receive_panel(mut panel,bytes)

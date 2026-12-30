@@ -5,16 +5,16 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | Upstream class | Local implementation | Scope and open work |
 | --- | --- | --- |
 | Config | config | Server rules, signed generation and capacity, and per-item clamping after operator edits. Invalid negative energy transfers remain refused. |
-| DCPAttachments | lib, rail | Plain component values mapped by item identity. Arbitrary attachment overrides remain unsupported. |
+| DCPAttachments | lib, rail | Two namespaced integer components with eight registered defaults. Per-stack values, explicit zero and removal control tooltips, inputs and launches. |
 | DCPContent | items | Component items, controllers, structure, sounds and tab. Verify live registry data. |
 | DysonCubeProject | lifecycle, commands, awards, power, ports | Tick ordering, grants and commands. Detached generation and suggestions use catalog.blood. Successful edits use command_send_success with admin broadcast. |
 | DefaultMultiblockControllerBlock | structure, lifecycle, menu | Placement, binding, removal, and validated interaction. Growing directory with stable save offsets, replacement invalidation and independent client poses for matching slot hints. |
 | EMRailEjectorControllerBlock | structure, collision | Controller shape and installation. Compare live shape selection. |
 | MultiblockStructureBlock | lifecycle, collision | Split collision, child picking, removal. Check empty shape handling. |
 | RayReceiverControllerBlock | structure, collision | Tall placement and shapes. Check live selection. |
-| EMRailEjectorBlockEntity | rail, tracking, ports, menu | Progress, cargo, bottom extraction and launch rollback. Canonical cargo survives reloads, drops and transfers. Explicit stack limits 1–99 are preserved within the 64-item slot. Custom Dyson attachment overrides remain unsupported. Source container scatter uses a separate RNG. |
-| MultiblockStructureBlockEntity | lifecycle, menu, ports | Committed child and controller removals invalidate menus and ports before loaded cleanup, including same-state replacement. Break overlay forwarding remains open. |
-| RayReceiverBlockEntity | power, tracking, ports, sound | Sky, rain, migrated FE balances, partial output refunds, tracking and client timing. Custom dimensions and transfer failure handling remain open. |
+| EMRailEjectorBlockEntity | rail, tracking, ports, menu | Progress, cargo, bottom extraction and launch rollback. Canonical cargo survives reloads, drops and transfers. Explicit stack limits 1–99 are preserved within the 64-item slot. Other item types can carry Dyson values. Recovery uses native container drops. |
+| MultiblockStructureBlockEntity | lifecycle, menu, ports | Committed child and controller removals invalidate menus and ports before loaded cleanup, including same-state replacement. Client ticks retarget independent breaker IDs from loaded children to tracked controllers. |
+| RayReceiverBlockEntity | power, tracking, ports, sound | Sky, rain, migrated FE balances, partial output refunds, tracking and client timing. The server uses dimension daylight and sun angles. Interrupted external energy transfers cannot be made crash-atomic. |
 | ClientSetup | render, preview, screen | Client hooks. Resource reload and host timing require comparison. |
 | DCPExtraModels | render, pending-models | Two original controller bases rendered through blockstates and four instanced parts. Projectile model needs block/cannon, absent in both source and release. |
 | DCPRenderTypes | preview, launch | Alpha blending, double-sided geometry and color writes. Check live reverse depth and sorting. |
@@ -37,9 +37,9 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | ClientSubscribeSphereMessage | menu, persistence | Validated session and sender. Server resolves the ID instead of accepting arbitrary IDs. |
 | DysonSphereSyncMessage | menu | Four-tick refresh and initial snapshot scoped to the viewer. No unrelated sphere or subscriber records. |
 | NumberUtils | screen | Grouping, ratios and suffixes. Local post-alpha build matches Java DecimalFormat at tested binary halfway cases for power and progress. In-world display remains unverified. Panel DecimalFormat values use JVM symbols, including localized digits. |
-| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. Menu v10 transports host-filtered previews to the owner. No global client copy of private records. |
-| DysonSphereProgressSavedData | persistence, commands | Indexed UUID and named operator records. Legacy detached records need a new reference to become enumerable. |
-| DysonSphereStructure | lib, power | Counts, generation and consumption. Extreme integer behavior needs further comparison. |
+| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. Menu v11 transports host-filtered previews to the owner. No global client copy of private records. |
+| DysonSphereProgressSavedData | persistence, commands | Indexed UUID and named operator records. A world-local migration indexes detached UUIDs and names. Operator completions query the entire index by prefix. |
+| DysonSphereStructure | lib, power | Counts, generation and consumption. Java signed addition, multiplication and clamping, including negative panel display and threshold checks. |
 
 ## Multiplayer checks for a local game
 
@@ -99,7 +99,7 @@ This section supersedes older SDK notes above. Build-Local.ps1 passed 107 core c
 
 Idle ejectors now emit a pose every server tick on the controller chunk tracking channel. A six-tick simulator check verifies the packet size, idle state and consecutive timestamps. A client still needs the actual controller loaded before accepting a pose. Network framing, packet loss and large installations with more than 128 simultaneous pose messages per client tick require live checks.
 
-## Local menu v10 checkpoint
+## Historical menu v10 checkpoint
 
 Marrow 0.3.26 and Blood 0.0.26 for MC 26.4.1. The release build passed 110 core and six generated model checks including cached results. Six packaged shader binaries verified. No gameplay validation in this pass.
 
@@ -108,7 +108,7 @@ Marrow 0.3.26 and Blood 0.0.26 for MC 26.4.1. The release build passed 110 core 
 - Each authorized poll returns at most one page of 32752 data bytes with a 74-byte header. The viewer tracks one assembly per open menu. Token, ordering, length and content digest checks precede display. Tests cover two 82 KB items, reordered and duplicate pages, corruption and retry, persistence at the exact limit and rejection one byte above it.
 - Manual checks still include latency with two players, reconnect during transfer, visual comparisons, and actual host save and reload. Separate player, machine and external energy writes remain vulnerable to abrupt process failure. [#4003](https://github.com/MarrowMC/marrow/issues/4003) was declined. Retain reservation, compensation, save requests and replay checks.
 
-### Verified SDK boundaries
+### Historical 0.3.26 SDK boundaries
 
 - [#4055](https://github.com/MarrowMC/marrow/issues/4055) Read-only mining overlays cannot retarget an existing child crack on the client.
 - [#4057](https://github.com/MarrowMC/marrow/issues/4057) Server solar angle for custom level timelines merged in PR 4061 for 0.3.27. The 0.3.26 release cannot query this angle.
@@ -117,3 +117,19 @@ Marrow 0.3.26 and Blood 0.0.26 for MC 26.4.1. The release build passed 110 core 
 - [#4062](https://github.com/MarrowMC/marrow/issues/4062) Static suggestions permit 128 words per argument. Prefix-aware lookup is needed for larger catalogs.
 - [#4063](https://github.com/MarrowMC/marrow/issues/4063) The client item intern ceiling is 256 KiB. The decision to cap raw server patches at the same size is local and conservative.
 - [#4064](https://github.com/MarrowMC/marrow/issues/4064) Charge arcs use a separate random stream. Exact client level visual draws are unavailable.
+
+
+## 0.0.4 implementation audit on stable Marrow 0.3.27
+
+The six SDK requests implemented by Marrow are wired into this local build. Both endpoints require menu v11. The pose channel is unchanged. The 0.0.3 release remains public.
+
+- [#4055](https://github.com/MarrowMC/marrow/issues/4055) forwards active client cracks only for a tracked footprint with a loaded controller and a real structure child. Tests cover two breakers, cancellation and unrelated positions.
+- [#4057](https://github.com/MarrowMC/marrow/issues/4057) supplies the effective server angle for aiming and charge eligibility, independently of the daylight predicate. Simulator coverage includes a custom dimension with an offset angle.
+- [#4058](https://github.com/MarrowMC/marrow/issues/4058) supplies the two integer definitions and all eight defaults. A tagged vanilla egg test covers simulated versus committed insertion, the host stack limit, item identity, saved checksum corruption, preview and exact extraction. The new trailer stores the item hash and stack limit inside the checksum.
+- [#4060](https://github.com/MarrowMC/marrow/issues/4060) enables legacy recovery. Finish reading the key cursor before any index mutation. Validate record kind, magic, identity and recomputed key. Retain existing entries, retry incomplete indexing, and mark successful migrations once per world. Scans are capped at 4096 pages of 256 keys and 65536 sphere identities.
+- [#4062](https://github.com/MarrowMC/marrow/issues/4062) replaces periodic static suggestions with an authorized argument callback. Tests cover a matching name after 129 UUIDs, quoted spaces and permission loss. The SDK still limits each reply to 128 words of 128 bytes. Prefix folding covers ASCII.
+- [#4063](https://github.com/MarrowMC/marrow/issues/4063) provides ephemeral menu handles up to 1 MiB. The server retains the original data and sends only host-filtered previews. Tests include two simultaneous 280 KB patches, reordered and corrupt pages, clean retry and a single 1 MiB patch. A handle grants no server authority.
+
+Two differences remain. [#4064](https://github.com/MarrowMC/marrow/issues/4064) was declined because the client level stream is nondeterministic and unsafe to share. The local 48-bit generator reproduces the distribution. [#4003](https://github.com/MarrowMC/marrow/issues/4003) was declined because separate saves and external transfers cannot be committed atomically across a process crash. Keep backups.
+
+Before live use compare the GUI and shaders against upstream, mine a child with two players, exercise the ejector on a custom clock, reconnect with a large tagged stack and reload a copy of a pre-index world. Verify filtered previews with private loot data on a real host. Dylan handles in-world testing.

@@ -48,7 +48,7 @@ priv fn quick_move(sender: u32,at: u64,m: Machine,op: u8) -> bool needs { marrow
         req.resource_hash = stack.key.bits
         req.amount = stack.amount
         req.meta_id = stack.aux_val.to_u32()
-        let next_buf = copy_record(b,if req.meta_id == 0u32 { 0u64 } else { RAIL_MAX })
+        let next_buf = copy_record(b,cargo_capacity(req.meta_id))
         let next = next_buf.view_of_mut()
         let moved = component_io(mut next,req,server_rules())
         if moved <= 0i64 { return false }
@@ -56,7 +56,7 @@ priv fn quick_move(sender: u32,at: u64,m: Machine,op: u8) -> bool needs { marrow
     }
     if b[40] == 0u8 { return false }
     let .Some(meta) = rail_meta(b) else { return false }
-    let hash = prim.id_hash_full(rail_id(b[41]))
+    let hash = rail_hash(b)
     let limit = rail_item_max(b).to_i64()
     let moved: bool = false
     for pass in 0u32..2u32 {
@@ -172,7 +172,7 @@ priv fn hotbar_swap(id: u32,m: Machine,at: u64,target: u8,key: u8) -> bool needs
     if target == 0u8 {
         let .Some(r_rail_buf) = read_rail(at,m) else { return false }
         let r = r_rail_buf.view_of_mut()
-        let replacement_buf = copy_record(r,RAIL_MAX)
+        let replacement_buf = copy_record(r,cargo_capacity(a.aux_val.to_u32()))
         let replacement = replacement_buf.view_of_mut()
         replacement[40] = 0u8
         clear_rail_item(mut replacement)
@@ -181,14 +181,14 @@ priv fn hotbar_swap(id: u32,m: Machine,at: u64,target: u8,key: u8) -> bool needs
             for kind in 1u8..5u8 {
                 if a.key.bits == prim.id_hash_full(rail_id(kind)) { replacement[41] = kind; break }
             }
-            if replacement[41] == 0u8 { return false }
+            if replacement[41] == 0u8 { replacement[41] = 5u8 }
             replacement[40] = a.amount.to_u8()
-            if !set_rail_meta(mut replacement,a.aux_val.to_u32()) { return false }
+            if !bind_cargo(mut replacement,a.key.bits,a.aux_val.to_u32()) { return false }
         }
         let old = marrow.stack_handle_empty()
         if r[40] != 0u8 {
             let .Some(meta) = rail_meta(r) else { return false }
-            old = marrow.StackHandle {key:resource.key_from_bits(prim.id_hash_full(rail_id(r[41]))),amount:r[40].to_i64(),aux_val:meta.to_u64()}
+            old = marrow.StackHandle {key:resource.key_from_bits(rail_hash(r)),amount:r[40].to_i64(),aux_val:meta.to_u64()}
         }
         if !whole_slot(id,source,a,false) { return false }
         if save_rail(at,replacement) {

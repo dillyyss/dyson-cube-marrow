@@ -2,6 +2,7 @@ namespace dyson_cube_marrow
 
 priv struct Panel {
     pub icon_ack: u64
+    pub cargo_hash: u64
     pub cargo_meta: u32
     pub held_meta: u32
     pub token: u64
@@ -17,14 +18,14 @@ priv struct Panel {
     pub age: u32
 }
 priv fn blank_panel() -> Panel {
-    Panel { icon_ack:0u64,cargo_meta:0u32,held_meta:0u32,token:0u64,packet:[0u8; 50],last_slot:255u8,last_ns:0u64,drag:0u64,dragging_right:false,down:true,previous_buttons:7u32,swap_target:0u8,pending:0u8,age:0u32 }
+    Panel { icon_ack:0u64,cargo_hash:0u64,cargo_meta:0u32,held_meta:0u32,token:0u64,packet:[0u8; 50],last_slot:255u8,last_ns:0u64,drag:0u64,dragging_right:false,down:true,previous_buttons:7u32,swap_target:0u8,pending:0u8,age:0u32 }
 }
 priv fn valid_panel(p: [u8]) -> bool {
     if p.len() != 50u64 || wire.get_u32_le(p,0u64) == 0u32 || wire.get_u32_le(p,12u64) == 0u32 || wire.get_u32_le(p,28u64) == 0u32 { return false }
     if (p[41] == 5u8) != (wire.get_u64_le(p,42u64) != 0u64) { return false }
     if p[40] > 99u8 || (p[41] != 5u8 && p[40] > 64u8) || p[41] > 5u8 || (p[40] == 0u8) != (p[41] == 0u8) { return false }
     if p[4] == 2u8 { return p[5] == 0u8 && p[6] == 0u8 && p[7] == 0u8 }
-    p[4] == 1u8 && p[5] < 120u8 && p[6] <= 64u8 && p[7] <= 4u8 && (p[6] == 0u8) == (p[7] == 0u8)
+    p[4] == 1u8 && p[5] < 120u8 && p[6] <= 64u8 && p[7] <= 5u8 && (p[6] == 0u8) == (p[7] == 0u8)
 }
 priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Net } {
     let active: bool = marrow.Ui.gui_screen_id() == MACHINE_SCREEN.to_u32()
@@ -35,7 +36,7 @@ priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Ne
     if !active { lease.value.panel = blank_panel(); lease.value.pages = empty_pages() }
     if active && lease.value.panel.token == 0u64 { lease.value.panel.token = std.num.max(1u64,marrow.Core.wall_time_ns()) }
     for i in 0u32..16u32 {
-        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v10"),mut buf) else { break }
+        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v11"),mut buf) else { break }
         if !active || n < 34u32 || n > 32828u32 { continue }
         let _ = accept_frame(mut lease.value,mut buf[0u64..n.to_u64()])
     }
@@ -62,7 +63,7 @@ priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Ne
         wire.put_u64_le(mut req,13u64,lease.value.panel.icon_ack)
         size = 21u64
     }
-    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v10"),req[0u64..size]) {
+    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v11"),req[0u64..size]) {
         lease.value.panel.pending = 0u8
         if n == 13u64 { lease.value.panel.drag = 0u64 }
     }
@@ -233,10 +234,10 @@ priv fn panel_info(p: [u8],x: f32,y: f32,mx: f32,my: f32) needs { marrow.Assets,
     let sails: u32 = wire.get_u32_le(p,20u64)
     let cap: u32 = wire.get_u32_le(p,24u64)
     let max: u32 = wire.get_u32_le(p,28u64)
-    let rows: u64 = if sails.to_i32() >= cap.to_i32() && sails < max { 7u64 } else { 6u64 }
+    let rows: u64 = if sails.to_i32() >= cap.to_i32() && sails.to_i32() < max.to_i32() { 7u64 } else { 6u64 }
     let labels: [str; 7] = ["dyson_information","progress","power_gen","power_con","beams","sails","needs_more_beams"]
     let symbols = panel_symbols()
-    let args: [str; 7] = ["",decimal_ratio(sails.to_u64()*100u64,max.to_u64(),1000u64),display_power(wire.get_u32_le(p,32u64),false),display_power(wire.get_u32_le(p,36u64),false),grouped(wire.get_u32_le(p,16u64)),grouped(sails),""]
+    let args: [str; 7] = ["",panel_percent(sails,max),display_power(wire.get_u32_le(p,32u64),false),display_power(wire.get_u32_le(p,36u64),false),display_power(wire.get_u32_le(p,16u64),true),display_power(sails,true),""]
     let hovered = addon_hover(mx,my,x,y,112.0f32,52.0f32)
     let tooltip: str = ""
     for i in 0u64..rows {
@@ -307,12 +308,12 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
             let meta = lease.value.panel.cargo_meta
             if meta == 0u32 { cargo_view.id = rail_id(p[7]) }
             else {
-                let stack = marrow.StackHandle {key:resource.key_from_bits(prim.id_hash_full(rail_id(p[7]))),amount:p[6].to_i64(),aux_val:meta.to_u64()}
+                let stack = marrow.StackHandle {key:resource.key_from_bits(lease.value.panel.cargo_hash),amount:p[6].to_i64(),aux_val:meta.to_u64()}
                 cargo_view.key = marrow.stack_handle_icon_key(stack)
             }
             cargo_view.count = p[6].to_u32()
             if slot_hover(mx,my,cx,cy,p[40]) {
-                let _ = marrow.Ui.tooltip_show_item(prim.id_hash_full(rail_id(p[7])),meta,p[6].to_u32(),mx.to_i32(),my.to_i32())
+                let _ = marrow.Ui.tooltip_show_item(lease.value.panel.cargo_hash,meta,p[6].to_u32(),mx.to_i32(),my.to_i32())
             }
             marrow.Ui.item("cargo",cargo_view,marrow.rect(cx,cy,16.0f32,16.0f32))
         }
@@ -586,6 +587,7 @@ priv fn accept_frame(mut scene: Scene,mut frame: [u8]) -> bool needs { marrow.Ui
         if scene.pages.signature == sig && scene.pages.next > 0u64 { return false }
         scene.pages = IconPages { signature:sig,next:0u64,data:Vec.filled<u8>(total+58u64,0u8) }
         scene.panel.pending = 0u8
+        scene.panel.last_slot = 255u8
         scene.panel.drag = 0u64
     }
     if scene.pages.signature != sig || scene.pages.next != start || scene.pages.data.len() != 58u64+total { return false }
@@ -604,7 +606,7 @@ priv fn accept_frame(mut scene: Scene,mut frame: [u8]) -> bool needs { marrow.Ui
     true
 }
 
-// v10 enforces component stack limits and carries an optional canonical ejector patch after the cursor patch.
+// v11 enforces component stack limits and carries an optional canonical ejector patch after the cursor patch.
 // Validate both boundaries and the echoed open token before interning.
 priv fn receive_items(mut panel: Panel,mut buf: [u8]) -> bool needs { marrow.Ui } {
     let n = buf.len()
@@ -634,6 +636,14 @@ priv fn receive_items(mut panel: Panel,mut buf: [u8]) -> bool needs { marrow.Ui 
         if header != 58u64 || size <= 12u64 || size > ICON_MAX || n < header+size+trailer || buf[6] == 0u8 { return false }
         end = n-size-trailer
     }
+    let patch_start = end
+    let cargo_hash = prim.id_hash_full(rail_id(buf[7]))
+    if buf[7] == 5u8 {
+        if !cargo || end < header+8u64 { return false }
+        end -= 8u64
+        cargo_hash = wire.get_u64_le(buf,end)
+        if cargo_hash == 0u64 || component_kind(cargo_hash) != 0u8 { return false }
+    }
     if end > header+ICON_MAX || (end != header && (end <= header+12u64 || buf[header-17u64] != 5u8)) { return false }
     let ack = if header == 58u64 { icon_signature(buf) } else { 0u64 }
     buf[4] = buf[4] & 63u8
@@ -642,15 +652,16 @@ priv fn receive_items(mut panel: Panel,mut buf: [u8]) -> bool needs { marrow.Ui 
     candidate.icon_ack = ack
     candidate.held_meta = 0u32
     candidate.cargo_meta = 0u32
+    candidate.cargo_hash = cargo_hash
     if end > header {
-        let held = marrow.Ui.component_intern_client(buf[header..end])
+        let held = marrow.Ui.component_preview_client(buf[header..end])
         if held == 0u32 || held == 4294967295u32 { return false }
         candidate.held_meta = held
     }
     if cargo {
-        let patch = buf[end..n-trailer]
+        let patch = buf[patch_start..n-trailer]
         if buf[6] > patch_stack_limit(patch) { return false }
-        let meta = marrow.Ui.component_intern_client(patch)
+        let meta = marrow.Ui.component_preview_client(patch)
         if meta == 0u32 || meta == 4294967295u32 { return false }
         candidate.cargo_meta = meta
     }
@@ -675,4 +686,19 @@ test "machine panel follows JVM separators and digit family without changing Jav
         marrow.sim_set_number_format_symbols(sim,.None)
         assert localized_number("-1,230.5",panel_symbols(),false) == "-1,230.5"
     }
+}
+
+priv fn panel_percent(bits: u32,limit: u32) -> str {
+    let negative = bits > 2147483647u32
+    let amount = if negative { 4294967296u64-bits.to_u64() } else { bits.to_u64() }
+    let value = decimal_ratio(amount*100u64,limit.to_u64(),1000u64)
+    if negative { return "-${value}" }
+    value
+}
+test "signed attachment totals cannot turn a negative balance into full progress" {
+    let s = empty_sphere()
+    s.sails = 4294967295u32
+    assert progress(s,defaults()) < 0.0f64
+    assert panel_percent(s.sails,40u32) == "-2.5"
+    assert reached_milestones(s,defaults()) == 0u32
 }

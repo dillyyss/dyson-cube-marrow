@@ -34,6 +34,9 @@ pub fn on_world_load() -> bool needs { marrow.Core, marrow.Save, marrow.Files } 
     if !recover_pair() {
         marrow.Core.log(marrow.LogLevel.Warn,"Dyson Cube could not reconcile a pending machine update. Machine writes paused. Preserve the world save for inspection.")
     }
+    if !migrate_legacy_catalog() {
+        marrow.Core.log(marrow.LogLevel.Warn,"Dyson Cube could not finish sphere index migration. Existing records are preserved. Retry on world reload.")
+    }
     if directory_read(false) is .Some(original) {
         let copy = original.clone()
         let data = copy.view_of_mut()
