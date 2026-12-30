@@ -28,7 +28,7 @@ priv fn publish_shapes(m: Machine) -> bool needs { marrow.WorldWrite } {
         let (x,y,z) = child_offset(i)
         if !structure_child(m.receiver,x,y,z) { continue }
         let n = pieces(m.receiver,x,y,z,mut boxes)
-        if !marrow.WorldWrite.set_block_shape(m.dim,m.x+x,m.y+y,m.z+z,marrow.BLOCK_SHAPE_CH_ALL,boxes[0u64..n],pick) { return false }
+        if !marrow.WorldWrite.set_block_shape(m.dim,m.x+x,m.y+y,m.z+z,marrow.BLOCK_SHAPE_CH_COLLISION,boxes[0u64..n],pick) { return false }
     }
     true
 }

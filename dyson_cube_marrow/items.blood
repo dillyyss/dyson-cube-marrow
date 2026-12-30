@@ -70,9 +70,13 @@ priv fn register_machines(mut builder: content.ContentPackBuilder) {
             extras.flags = content.MBLX_DYNAMIC_SHAPE | content.MBLX_EMPTY_OCCLUSION
             let _ = content.ContentPackBuilder.set_block_extras(mut builder,ns,paths[i],extras)
             let none: [content.QuarterBox; 0] = []
-            for ch in 0u8..3u8 {
-                let _ = content.ContentPackBuilder.set_block_shape_msh2_channel(mut builder,ns,paths[i],content.MSH2_STATE_DEFAULT,ch,none)
+            // The server outline ray reads the default state, even for dynamic blocks.
+            // Every structure cell is selectable, including the moving gun's top cell.
+            let target = [content.QuarterBox {min_x:0i16,min_y:0i16,min_z:0i16,max_x:64i16,max_y:64i16,max_z:64i16}]
+            for ch in [content.MSH2_CH_OUTLINE,content.MSH2_CH_RAYCAST] {
+                let _ = content.ContentPackBuilder.set_block_shape_msh2_channel(mut builder,ns,paths[i],content.MSH2_STATE_DEFAULT,ch,target)
             }
+            let _ = content.ContentPackBuilder.set_block_shape_msh2_channel(mut builder,ns,paths[i],content.MSH2_STATE_DEFAULT,content.MSH2_CH_COLLISION,none)
         }
         if i < 2u64 {
             let item: content.ItemDef = component_item()
@@ -107,5 +111,21 @@ test "content table uses iron sounds and pickaxe-only mining tags with ejector t
         assert block.min_tool_tier == content.TOOL_TIER_WOOD && block.tool_kind_mask == content.TOOL_PICKAXE
         assert (block.flags & content.BLK_REQUIRES_TOOL) != 0u32
         assert content.find_block_sound(raw,hash) == .Some(.Metal)
+    }
+}
+
+test "structure selection covers the whole block without adding solid collision" {
+    let b = content.ContentPackBuilder.new()
+    register_content(mut b)
+    let bytes = b.finish_checked().unwrap_or(Vec.new<u8>())
+    let raw = bytes.view_of()
+    let hash = content.id_hash("dysoncubeproject","multiblock_structure")
+    for ch in [content.MSH2_CH_OUTLINE,content.MSH2_CH_RAYCAST,content.MSH2_CH_COLLISION] {
+        let .Some((off,n)) = content.find_block_shape_msh2_by_hash(raw,hash,content.MSH2_STATE_DEFAULT,ch) else { assert false; return }
+        if ch == content.MSH2_CH_COLLISION { assert n == 0u32; continue }
+        assert n == 1u32
+        let .Some(box) = content.msh2_read_box(raw,off,0u32) else { assert false; return }
+        assert box.min_x == 0i16 && box.min_y == 0i16 && box.min_z == 0i16
+        assert box.max_x == 64i16 && box.max_y == 64i16 && box.max_z == 64i16
     }
 }

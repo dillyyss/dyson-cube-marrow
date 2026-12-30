@@ -527,3 +527,45 @@ test "queued actions have per-player and aggregate bounds and never retain polls
     for j in 2u32..130u32 { r.sender = j; enqueue_action(mut q,r) }
     assert q.len() == 128u64
 }
+
+test "right click opens the owning menu from every receiver and ejector cell" {
+    for ray in [false,true] {
+        let sim = marrow.sim_new()
+        defer { marrow.sim_close(move sim) }
+        let id = if ray { "dysoncubeproject:ray_receiver_controller" } else { "dysoncubeproject:em_railejector_controller" }
+        let child = "dysoncubeproject:multiblock_structure"
+        marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+        marrow.sim_register_block_state(sim,66u32,id,true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+        marrow.sim_register_block_state(sim,67u32,child,true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+        let m = Machine {dim:0i32,x:5i32,y:60i32,z:5i32,receiver:ray,hi:2u64,lo:3u64}
+        let count = 0u32
+        for i in 0i32..45i32 {
+            let (dx,dy,dz) = child_offset(i)
+            let x = m.x+dx
+            let y = m.y+dy
+            let z = m.z+dz
+            if !owns_cell(m,x,y,z) { continue }
+            count += 1u32
+            let player = marrow.sim_add_player(sim,count,0i32,marrow.Vec3d {x:x.to_f64()+0.5f64,y:y.to_f64()-1.0f64,z:2.5f64})
+            marrow.sim_set_player_eye_height(sim,count,.Some(1.5f32))
+            marrow.sim_set_entity_attr_base(sim,player,prim.id_hash_full("minecraft:block_interaction_range"),4.5f64)
+            let hash = prim.id_hash_full(if structure_child(ray,dx,dy,dz) { child } else { id })
+            let sender = count
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.current_event.player_id = sender
+                st.current_event.x = x
+                st.current_event.y = y
+                st.current_event.z = z
+                st.current_event.block_hash = hash
+            })
+            provide { marrow.SimHost(sim) } {
+                if count == 1u32 {
+                    marrow.WorldWrite.set_block(m.dim,m.x,m.y,m.z,66u32)
+                    assert install_machine(m,count,67u32) && publish_shapes(m)
+                }
+                assert on_block_interact()
+            }
+        }
+        assert count == (if ray { 17u32 } else { 11u32 })
+    }
+}
