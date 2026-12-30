@@ -4,7 +4,7 @@ Unofficial alpha port in Blood for Minecraft 26.4.1, Marrow 0.3.27 and Blood 0.0
 
 ## 0.0.4 local development build
 
-Right-click any controller or structure block to open its machine menu. The full cell of each child block is selectable, including the upper ejector cell and receiver lens gaps. Walking collision still follows the clipped machine geometry. Empty clearance positions have no interaction target.
+Right-click any controller or structure block to open its machine menu. Hover outlines and walking collision follow the original machine geometry clipped to the selected block. Aim at solid parts of the receiver rim and lens. The upper ejector cell remains clickable without drawing a cube around the moving barrel. Empty clearance positions have no interaction target.
 
 Use Minecraft 26.4.1 with Marrow 0.3.27 on both endpoints. Menu v11 requires matching builds. Back up the world before switching. The new cargo format can store an arbitrary item carrying a Dyson component. Do not downgrade a world containing new cargo records. See [the source audit](SOURCE-AUDIT.md) for verification scope.
 
@@ -27,7 +27,7 @@ Estimated standalone implementation is **99.5/100**. Each of the ten areas below
 | Area | Points | Implemented | Remaining |
 | --- | ---: | --- | --- |
 | Content | 10 | Four components, two controller items, three blocks, creative tab, six recipes, tags, six languages and original machine assets | Verify data pack loading on 26.4.1 |
-| Multiblocks | 10 | Clearance, UUID binding, claims, rollback, loaded footprints, owned child forwarding and two-way teardown, clipped controller and child shapes, child pick item. Client mining redirects for loaded child cells | Verify full-cell selection and crack placement in-game |
+| Multiblocks | 10 | Clearance, UUID binding, claims, rollback, loaded footprints, owned child forwarding and two-way teardown, clipped controller and child shapes, child pick item. Client mining redirects for loaded child cells | Verify clipped hover outlines and crack placement in-game |
 | Sphere and configuration | 10 | Indexed UUID and named records, detached generation, seven server settings. One-time paged UUID and named-record recovery, signed arithmetic and server solar angles | Invalid or oversized catalogs stop safely |
 | Ejector | 10 | Titanium work/reset order, cooldown, ramp, launch, component-preserving cargo, bottom item insertion and extraction, bottom FE input and upper child FE. Effective item defaults, overrides, tombstones and non-Dyson carriers | Compare custom stack behavior in a live host |
 | Receiver | 9.75 | Dimension daylight, verified transparent column, weather, recoverable sphere-to-receiver transfers, reserved downward output and partial refunds and extractable bottom port | Interruption during external FE delivery |

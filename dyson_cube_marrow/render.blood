@@ -179,6 +179,7 @@ priv fn client_motion() needs { marrow.Gpu, marrow.Ui, marrow.Core, marrow.World
         if !(v.pitch >= 0.0f32 && v.pitch <= 360.0f32 && v.yaw >= 0.0f32 && v.yaw <= 180.0f32) { continue }
         if visible_machine(v,dim) { receive_motion(mut lease.value,v,p[1].to_u64()) }
     }
+    let _ = marrow.Gpu.set_block_outline_hidden(world.is_some() && empty_gun_target(dim))
     if world is .Some(w) {
         client_cues(lease.value,w)
         redirect_cracks(lease.value,dim)

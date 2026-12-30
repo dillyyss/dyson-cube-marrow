@@ -114,7 +114,7 @@ test "content table uses iron sounds and pickaxe-only mining tags with ejector t
     }
 }
 
-test "structure selection covers the whole block without adding solid collision" {
+test "default server selection covers child cells without adding solid collision" {
     let b = content.ContentPackBuilder.new()
     register_content(mut b)
     let bytes = b.finish_checked().unwrap_or(Vec.new<u8>())

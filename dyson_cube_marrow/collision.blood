@@ -23,12 +23,14 @@ priv fn publish_shapes(m: Machine) -> bool needs { marrow.WorldWrite } {
         })
     }
     if !marrow.WorldWrite.block_set_shape_override(pick,base.view_of()) { return false }
+    // Clip the upstream controller shape per cell for the vanilla hover outline.
+    // The default target remains available to the server's state-only raycast.
     let boxes: [content.QuarterBox; 17] = [content.QuarterBox {min_x:0i16,min_y:0i16,min_z:0i16,max_x:0i16,max_y:0i16,max_z:0i16}; 17]
     for i in 0i32..45i32 {
         let (x,y,z) = child_offset(i)
         if !structure_child(m.receiver,x,y,z) { continue }
         let n = pieces(m.receiver,x,y,z,mut boxes)
-        if !marrow.WorldWrite.set_block_shape(m.dim,m.x+x,m.y+y,m.z+z,marrow.BLOCK_SHAPE_CH_COLLISION,boxes[0u64..n],pick) { return false }
+        if !marrow.WorldWrite.set_block_shape(m.dim,m.x+x,m.y+y,m.z+z,marrow.BLOCK_SHAPE_CH_ALL,boxes[0u64..n],pick) { return false }
     }
     true
 }
@@ -44,5 +46,45 @@ test "clipped child boxes preserve empty gun cell and lens gaps" {
     provide { marrow.SimHost(sim) } {
         let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:7u64,lo:8u64}
         assert publish_shapes(m)
+    }
+}
+
+// Clearing an empty dynamic channel falls back to the static target cube.
+// Preserve that click target for the moving barrel but omit its empty outline.
+priv fn empty_gun_target(dim: i32) -> bool needs { marrow.WorldRead } {
+    let .Some(hit) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return false }
+    if hit.target_kind != marrow.TARGET_BLOCK { return false }
+    let x = hit.target_bx
+    let y = hit.target_by
+    let z = hit.target_bz
+    if !marrow.WorldRead.is_loaded(dim,x >> 4i32,z >> 4i32) { return false }
+    let .Some(child) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return false }
+    if child == 0u32 || child == marrow.BLOCK_UNLOADED || marrow.WorldRead.get_block(dim,x,y,z) != child { return false }
+    let .Some(gun) = marrow.WorldRead.block_state_id("dysoncubeproject:em_railejector_controller") else { return false }
+    gun != 0u32 && gun != marrow.BLOCK_UNLOADED && marrow.WorldRead.get_block(dim,x,y-1i32,z) == child &&
+        marrow.WorldRead.get_block(dim,x,y-2i32,z) == gun
+}
+
+test "published outlines follow the receiver rim, lens gaps and ejector feet" {
+    for ray in [false,true] {
+        let sim = marrow.sim_new()
+        defer { marrow.sim_close(move sim) }
+        let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:ray,hi:7u64,lo:8u64}
+        provide { marrow.SimHost(sim) } { assert publish_shapes(m) }
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            let shapes = st.block_policy.shapes.view_of()
+            assert shapes.len() == (if ray { 16u64 } else { 10u64 })
+            for i in 0u64..shapes.len() {
+                let s = shapes[i]
+                let boxes = s.outline.view_of()
+                assert boxes.len() == s.collision.len() && boxes.len() == s.raycast.len()
+                if ray && s.x == 4i32 && s.y == 62i32 && s.z == 3i32 {
+                    assert boxes.len() == 2u64 && boxes[0].max_y == 16i16
+                    assert boxes[1].max_y == 32i16 && boxes[1].max_z == 12i16
+                }
+                if ray && s.y == 64i32 { assert boxes.len() == 2u64 && boxes[0].min_z == 48i16 && boxes[1].max_z == 16i16 }
+                if !ray && s.x == 3i32 && s.z == 3i32 { assert boxes.len() == 2u64 && boxes[0].max_y == 24i16 }
+            }
+        })
     }
 }
