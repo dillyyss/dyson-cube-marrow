@@ -76,6 +76,7 @@ test "server port request, saved progress, roof interruption and controller remo
     let w: marrow.WorldInfo = marrow.world_info_empty()
     w.day_time = 3000i64
     marrow.sim_set_world_info(sim,0i32,w)
+    marrow.sim_set_dimension_is_day(sim,0i32,.Some(true))
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         let name = std.bytes.of_str("minecraft:overworld")
         assert marrow.sim_set_dimension_name_locked(mut st,0i32,name.view_of())

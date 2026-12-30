@@ -19,6 +19,8 @@ priv fn idle_motion() -> Motion {
     Motion {kind:0u8,dim:0i32,x:0i32,y:0i32,z:0i32,pitch:0.0f32,yaw:0.0f32,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32}
 }
 priv struct Scene {
+    pub action_seq: u64
+    pub history: Vec<ActionStamp>
     pub pending_requests: Vec<MenuRequest>
     pub slots: Vec<Motion>
     pub meshes: [u32; 6]
@@ -35,7 +37,7 @@ priv struct Scene {
     pub panel: Panel
 }
 priv fn new_scene() -> Scene {
-    Scene { pending_requests:Vec.new<MenuRequest>(),slots:Vec.filled<Motion>(128u64,idle_motion()),meshes:[0u32; 6],textures:[0u32; 6],world_epoch:0u64,dim_epoch:0u64,epoch:0u64,parts_ready:false,retry_parts:0u64,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
+    Scene { action_seq:0u64,history:Vec.new<ActionStamp>(),pending_requests:Vec.new<MenuRequest>(),slots:Vec.filled<Motion>(128u64,idle_motion()),meshes:[0u32; 6],textures:[0u32; 6],world_epoch:0u64,dim_epoch:0u64,epoch:0u64,parts_ready:false,retry_parts:0u64,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
 }
 priv fn advance_pose(mut v: Motion,w: marrow.WorldInfo) {
     let angle: f32 = solar_phase(w.day_time)*360.0f32

@@ -35,25 +35,30 @@ priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Ne
     if !active { lease.value.panel = blank_panel() }
     if active && lease.value.panel.token == 0u64 { lease.value.panel.token = std.num.max(1u64,marrow.Core.wall_time_ns()) }
     for i in 0u32..16u32 {
-        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v8"),mut buf) else { break }
+        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v9"),mut buf) else { break }
         if !active || n < 34u32 || n > 32828u32 { continue }
         let _ = receive_items(mut lease.value.panel,mut buf[0u64..n.to_u64()])
     }
     if !active { return }
     lease.value.panel.age += 1u32
     if lease.value.panel.age > 40u32 { lease.value.panel = blank_panel(); return }
-    let req: [u8; 21] = [0u8; 21]
+    let req: [u8; 29] = [0u8; 29]
     req[0] = lease.value.panel.pending
     wire.put_u32_le(mut req,1u64,wire.get_u32_le(lease.value.panel.packet,0u64))
     let n: u64 = if extended_action(req[0]) { 13u64 } else { 5u64 }
     wire.put_u64_le(mut req,5u64,if lease.value.panel.pending >= 153u8 { lease.value.panel.swap_target.to_u64() } else { lease.value.panel.drag })
     wire.put_u64_le(mut req,n,lease.value.panel.token)
     let size = n+8u64
+    if req[0] != 0u8 {
+        lease.value.action_seq += 1u64
+        wire.put_u64_le(mut req,size,lease.value.action_seq)
+        size += 8u64
+    }
     if req[0] == 0u8 && lease.value.panel.icon_ack != 0u64 {
         wire.put_u64_le(mut req,13u64,lease.value.panel.icon_ack)
         size = 21u64
     }
-    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v8"),req[0u64..size]) {
+    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v9"),req[0u64..size]) {
         lease.value.panel.pending = 0u8
         if n == 13u64 { lease.value.panel.drag = 0u64 }
     }
@@ -102,6 +107,41 @@ test "translated machine labels respect indexed and escaped placeholders" {
     assert format_translation("%2$$s/%1$$s %s%%","4","7") == "7/4 4%"
     assert format_translation("%s/%s","4","7") == "4/7"
     assert format_translation("%s %d","4","7") == "%s %d"
+}
+// Only translate DecimalFormat output. NumberUtils returns Java String.valueOf
+// for short unscaled values, and suffixes remain ASCII in every locale.
+priv fn localized_number(value: str,s: marrow.NumberSymbols,compact: bool) -> str {
+    if value.len() == 0u64 { return "" }
+    if compact {
+        let last = value.byte(value.len()-1u64)
+        if last != 'K' && last != 'M' && last != 'B' { return value.clone() }
+    }
+    if s.decimal == 46u32 && s.grouping == 44u32 && s.minus == 45u32 && s.zero_digit == 48u32 { return value.clone() }
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..value.len() {
+        let ch = value.byte(i)
+        let cp = if ch >= '0' && ch <= '9' { s.zero_digit+(ch-'0').to_u32() }
+            else if ch == '.' { s.decimal }
+            else if ch == ',' { s.grouping }
+            else if ch == '-' { s.minus }
+            else { ch.to_u32() }
+        if !marrow.number_symbol_codepoint_valid(cp) { return value.clone() }
+        if cp < 128u32 { out.push_byte(cp.to_u8()); continue }
+        if cp < 2048u32 { out.push_byte(192u8|(cp>>6u32).to_u8()) }
+        else {
+            if cp < 65536u32 { out.push_byte(224u8|(cp>>12u32).to_u8()) }
+            else {
+                out.push_byte(240u8|(cp>>18u32).to_u8())
+                out.push_byte(128u8|((cp>>12u32)&63u32).to_u8())
+            }
+            out.push_byte(128u8|((cp>>6u32)&63u32).to_u8())
+        }
+        out.push_byte(128u8|(cp&63u32).to_u8())
+    }
+    std.text.from_utf8_slice(out.view_of()) catch { _ => value.clone() }
+}
+priv fn panel_symbols() -> marrow.NumberSymbols needs { marrow.Ui } {
+    marrow.Ui.number_format_symbols() ?? marrow.NumberSymbols { decimal:46u32,grouping:44u32,minus:45u32,zero_digit:48u32 }
 }
 priv fn grouped(n: u32) -> str {
     let digits: str = "${n}"
@@ -191,19 +231,20 @@ priv fn panel_info(p: [u8],x: f32,y: f32,mx: f32,my: f32) needs { marrow.Assets,
     let max: u32 = wire.get_u32_le(p,28u64)
     let rows: u64 = if sails.to_i32() >= cap.to_i32() && sails < max { 7u64 } else { 6u64 }
     let labels: [str; 7] = ["dyson_information","progress","power_gen","power_con","beams","sails","needs_more_beams"]
+    let symbols = panel_symbols()
     let args: [str; 7] = ["",decimal_ratio(sails.to_u64()*100u64,max.to_u64(),1000u64),display_power(wire.get_u32_le(p,32u64),false),display_power(wire.get_u32_le(p,36u64),false),grouped(wire.get_u32_le(p,16u64)),grouped(sails),""]
     let hovered = addon_hover(mx,my,x,y,112.0f32,52.0f32)
     let tooltip: str = ""
     for i in 0u64..rows {
         let label: str = labels[i]
-        let line: str = translated("gui.dysoncubeproject.${label}",args[i],display_power(cap,false))
+        let line: str = translated("gui.dysoncubeproject.${label}",localized_number(args[i],symbols,i == 2u64 || i == 3u64),localized_number(display_power(cap,false),symbols,true))
         if hovered {
             // The original detailed tooltip uses grouped values even when
             // the small on-screen panel abbreviates power and sail capacity.
             let a = if i == 2u64 { display_power(wire.get_u32_le(p,32u64),true) }
                 else if i == 3u64 { display_power(wire.get_u32_le(p,36u64),true) }
                 else { args[i].clone() }
-            let detail = translated("gui.dysoncubeproject.${label}",a,display_power(cap,true))
+            let detail = translated("gui.dysoncubeproject.${label}",localized_number(a,symbols,false),localized_number(display_power(cap,true),symbols,false))
             let prefix = if i == 0u64 { "§9" } else if i == 6u64 { "\n§c" } else { "\n§9" }
             tooltip = "${tooltip}${prefix}${detail}"
         }
@@ -542,4 +583,19 @@ priv fn receive_items(mut panel: Panel,mut buf: [u8]) -> bool needs { marrow.Ui 
     }
     panel = candidate
     true
+}
+
+test "machine panel follows JVM separators and digit family without changing Java short integers" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let sym = marrow.NumberSymbols { decimal:44u32,grouping:8239u32,minus:8722u32,zero_digit:1632u32 }
+    marrow.sim_set_number_format_symbols(sim,.Some(sym))
+    provide { marrow.SimHost(sim) } {
+        let s = panel_symbols()
+        assert localized_number("-1,230.5",s,false) == "−١ ٢٣٠,٥"
+        assert localized_number("1.5M",s,true) == "١,٥M"
+        assert localized_number("999",s,true) == "999"
+        marrow.sim_set_number_format_symbols(sim,.None)
+        assert localized_number("-1,230.5",panel_symbols(),false) == "-1,230.5"
+    }
 }

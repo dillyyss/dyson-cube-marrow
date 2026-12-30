@@ -75,7 +75,7 @@ priv fn receiver_tick(data: [u8],at: u64,m: Machine,c: Rules) -> bool needs { ma
     let .Some(before) = balance(data,at) else { return false }
     let buffer = before
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return false }
-    if before < c.receiver_buffer && overworld(m.dim) && daylight(w) && w.rain <= 0.2f32 && marrow.WorldRead.sees_sky(m.dim,m.x,m.y+4i32,m.z) {
+    if before < c.receiver_buffer && (marrow.WorldRead.dimension_is_day(m.dim) ?? false) && w.rain <= 0.2f32 && marrow.WorldRead.sees_sky(m.dim,m.x,m.y+4i32,m.z) {
         if load_sphere(m.hi,m.lo) is .Some(s) {
             let (next,total) = receive(s,c,before,true,false,true)
             if total > before {
@@ -112,6 +112,7 @@ test "shared generation, limited energy sink and persisted remainder" {
     let w: marrow.WorldInfo = marrow.world_info_empty()
     w.day_time = 6000i64
     marrow.sim_set_world_info(sim,0i32,w)
+    marrow.sim_set_dimension_is_day(sim,0i32,.Some(true))
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         let name = std.bytes.of_str("minecraft:overworld")
         assert marrow.sim_set_dimension_name_locked(mut st,0i32,name.view_of())
@@ -232,4 +233,29 @@ test "1.21.1 solar phase and daylight boundaries across a complete day" {
     assert !daylight(w)
     w.day_time += 1i64
     assert daylight(w)
+}
+
+test "receiver uses the loaded dimension daylight predicate even when its raw time disagrees" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m = Machine {dim:42i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:3u64,lo:2u64}
+    let w = marrow.world_info_empty()
+    w.day_time = 18000i64
+    marrow.sim_set_chunk_loaded(sim,m.dim,0i32,0i32,true)
+    marrow.sim_set_dimension_flags(sim,m.dim,marrow.DIM_FLAG_LOADED | marrow.DIM_FLAG_HAS_SKY_LIGHT)
+    marrow.sim_set_world_info(sim,m.dim,w)
+    provide { marrow.SimHost(sim) } {
+        let .Some(buf) = directory_read(false) else { assert false; return }
+        let data: [u8] = buf.view_of_mut()
+        encode_machine(mut data,8u64,m)
+        assert marrow.Save.save_blob(DIRECTORY,data)
+        assert save_balance(8u64,m,0u32)
+        assert save_sphere(m.hi,m.lo,Sphere { beams:1u32,sails:5u32,stored:100u32,consumed:0u32 })
+        marrow.sim_set_dimension_is_day(sim,m.dim,.Some(false))
+        assert !receiver_tick(data,8u64,m,defaults())
+        assert balance(data,8u64) == .Some(0u32)
+        marrow.sim_set_dimension_is_day(sim,m.dim,.Some(true))
+        assert receiver_tick(data,8u64,m,defaults())
+        assert balance(data,8u64) == .Some(100u32)
+    }
 }

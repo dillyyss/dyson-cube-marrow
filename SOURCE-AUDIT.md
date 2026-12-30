@@ -7,7 +7,7 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | Config | config | Server rules, signed generation and capacity, and per-item clamping after operator edits. Invalid negative energy transfers remain refused. |
 | DCPAttachments | lib, rail | Plain component values mapped by item identity. Arbitrary attachment overrides remain unsupported. |
 | DCPContent | items | Component items, controllers, structure, sounds and tab. Verify live registry data. |
-| DysonCubeProject | lifecycle, commands, awards, power, ports | Tick ordering, grants and commands. Detached generation and suggestions use catalog.blood. Operator feedback broadcast remains open. |
+| DysonCubeProject | lifecycle, commands, awards, power, ports | Tick ordering, grants and commands. Detached generation and suggestions use catalog.blood. Successful edits use command_send_success with admin broadcast. |
 | DefaultMultiblockControllerBlock | structure, lifecycle, menu | Placement, binding, removal, and validated interaction. Growing directory with stable save offsets, replacement invalidation and independent client poses for matching slot hints. |
 | EMRailEjectorControllerBlock | structure, collision | Controller shape and installation. Compare live shape selection. |
 | MultiblockStructureBlock | lifecycle, collision | Split collision, child picking, removal. Check empty shape handling. |
@@ -30,14 +30,14 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | DCPBlockstateProvider | items, assets | Models and resource registration. Verify live reload. |
 | DCPBlockTagsProvider | data | Check mining tags against 26.4.1 tools. |
 | DCPLangItemProvider | assets, screen | Six language resources. Locale and fallback behavior need comparison. |
-| DCPLootTableDataProvider | data, lifecycle, rail | Controller loot and cargo recovery. Container split sizes, offsets and triangular velocity are implemented with a separate random stream. |
+| DCPLootTableDataProvider | data, lifecycle, rail | Controller loot and cargo recovery. Container splitting and scatter use the host level RNG via drop_container_stack. |
 | DCPRecipesProvider | items, data | Six recipes. Verify live recipe book and unlocks. |
 | DysonComponentItem | items, lib | Four default components. See DCPAttachments. |
 | MultiblockStructure | structure, lifecycle | Controller footprints, clearance, rollback and loaded chunks. |
 | ClientSubscribeSphereMessage | menu, persistence | Validated session and sender. Server resolves the ID instead of accepting arbitrary IDs. |
 | DysonSphereSyncMessage | menu | Four-tick refresh and initial snapshot scoped to the viewer. No unrelated sphere or subscriber records. |
-| NumberUtils | screen | Grouping, ratios and suffixes. Local post-alpha build matches Java DecimalFormat at tested binary halfway cases for power and progress. In-world display remains unverified. JVM locale-specific separators remain open. |
-| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. Menu v8 transports verified component patches to the owner. No global client copy of private records. |
+| NumberUtils | screen | Grouping, ratios and suffixes. Local post-alpha build matches Java DecimalFormat at tested binary halfway cases for power and progress. In-world display remains unverified. Panel DecimalFormat values use JVM symbols, including localized digits. |
+| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. Menu v9 transports verified component patches to the owner. No global client copy of private records. |
 | DysonSphereProgressSavedData | persistence, commands | Indexed UUID and named operator records. Legacy detached records need a new reference to become enumerable. |
 | DysonSphereStructure | lib, power | Counts, generation and consumption. Extreme integer behavior needs further comparison. |
 
@@ -87,3 +87,14 @@ An expired pose retains its server tick until the slot is reused or the client c
 - The 16 KiB canonical patch cap is local. Larger patches need bounded fragmentation, reassembly, persistence and backpressure across both endpoints. Redacted components require a lossless host transfer operation. The detached-container rollback changes do not give the custom menu atomic player, port and Save commits.
 - Full break overlays still need client breaker IDs and stages. Custom daylight needs the dimension's fixed or dynamic clock. Exact drops need level RNG access. Operator broadcast needs command-source recipient filtering and localized feedback.
 - No in-world verification, installation or publication of this checkpoint.
+
+## Local 0.0.3 on Marrow 0.3.26 and Blood 0.0.26
+
+This section supersedes older SDK notes above. Build-Local.ps1 passed 106 core checks and 112 including the six generated model checks, strict wiring, asset validation, release compilation, content inspection and byte comparisons of all six shader modules. No gameplay verification, installation or publication.
+
+- The receiver asks dimension_is_day for the actual level. SimHost verifies a custom level whose daylight contradicts the raw clock. Ejector charging still needs a solar angle as well as daylight. Unknown custom clocks fail closed. The default clock and daylight boolean alone cannot identify an arbitrary sky angle.
+- Cargo recovery saves an empty record first, calls drop_container_stack once with the original components and restores on zero acceptance. Tests cover refusal and a single successful retry. This change concerns cargo only. Electric effects still have their own random stream.
+- Level-four commands send escaped literal components via command_send_success with admin feedback enabled. Host permission and source checks apply. The panel uses number_format_symbols for Java DecimalFormat values, including grouping, minus signs, decimal separators and localized digits. Short unscaled NumberUtils values keep Java integer spelling.
+- Menu v9 carries increasing action IDs. The server checks player UUID, active generation, target, permissions and reach before applying an action. High water marks cover the latest generation per player in a bounded 1,024-entry world-local table. They expire on eviction or world reload. Polls do not consume IDs. Committed player transfers request a cooldown-limited player_save. Refusal to queue a save never retries the transfer. This cannot make separate saves crash-atomic.
+- The original MultiblockStructureBlockEntity.clientTick moves each active breaker entry from the child to the controller on that client. WorldRead.breaking_overlays reads it, but WorldWrite.set_block_destroy_progress is server-only. A separate mesh cannot remove the original entry or redirect vanilla resource-pack rendering. A scoped client-side retarget of an existing breaker entry is still needed. No client-authoritative broadcasts were added.
+- Further implementation work includes large component transfer framing and first-tracker synchronization. The 16 KiB patch limit remains a local limit. Lossy or redacted patches remain refused. Custom integer item components need host registration. No inferred clock angles or fabricated projectile texture.

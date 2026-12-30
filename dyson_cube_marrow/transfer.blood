@@ -21,12 +21,15 @@ priv fn write_pair(sender: u32,slot: u16,hash: u64,meta: u32,delta: i64,at: u64,
     if probe.moved != delta || delta == 0i64 { return false }
     if !save_rail(at,updated) { return false }
     let result = marrow.WorldWrite.player_inventory_transfer(sender,slot,hash,meta,delta,0u16,false)
-    if result.moved == delta { return true }
+    // Host queues a cooldown-limited end-of-tick flush. Never replay a
+    // successful transfer if scheduling that independent flush is refused.
+    if result.moved == delta { let _ = marrow.WorldWrite.player_save(sender); return true }
     let net = result.moved
     if net != 0i64 {
         net += marrow.WorldWrite.player_inventory_transfer(sender,slot,hash,meta,-result.moved,0u16,false).moved
     }
     let _ = settle_rail(at,old,updated,net)
+    if net != 0i64 { let _ = marrow.WorldWrite.player_save(sender) }
     false
 }
 priv fn quick_move(sender: u32,at: u64,m: Machine,op: u8) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
@@ -117,7 +120,10 @@ test "quick move enforces slot bounds and reverse Titanium order" {
         let stack = marrow.StackHandle {key:resource.key_from_bits(prim.id_hash_full(rail_id(2u8))),amount:10i64,aux_val:0u64}
         assert marrow.WorldWrite.set_player_slot(1u32,0u16,stack)
         assert !quick_move(1u32,8u64,m,40u8)
+        assert marrow.sim_player_saves(sim).len() == 0u64
         assert quick_move(1u32,8u64,m,4u8)
+        let saves = marrow.sim_player_saves(sim)
+        assert saves.len() == 1u64 && saves.view_of()[0] == 1u32
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(1u32,0u16))
         stack.amount = 62i64
         assert marrow.WorldWrite.set_player_slot(1u32,5u16,stack)
@@ -176,7 +182,10 @@ priv fn hotbar_swap(id: u32,m: Machine,at: u64,target: u8,key: u8) -> bool needs
         }
         if !whole_slot(id,source,a,false) { return false }
         if save_rail(at,replacement) {
-            if whole_slot(id,source,old,true) { return true }
+            if whole_slot(id,source,old,true) {
+                if !marrow.stack_handle_is_empty(a) || !marrow.stack_handle_is_empty(old) { let _ = marrow.WorldWrite.player_save(id) }
+                return true
+            }
             let _ = save_rail(at,r)
         }
         let _ = whole_slot(id,source,a,true)

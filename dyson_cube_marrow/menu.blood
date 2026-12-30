@@ -85,7 +85,7 @@ priv struct MenuRequest {
     pub y: i32
     pub z: i32
     pub tick: u64
-    pub bytes: [u8; 22]
+    pub bytes: [u8; 30]
 }
 priv fn enqueue_action(mut pending: Vec<MenuRequest>,action: MenuRequest) {
     if action.bytes[0] == 0u8 || pending.len() >= 128u64 { return }
@@ -94,6 +94,51 @@ priv fn enqueue_action(mut pending: Vec<MenuRequest>,action: MenuRequest) {
         if pending.view_of()[j].sender == action.sender { count += 1u32 }
     }
     if count < 8u32 { pending.push(action.clone()) }
+}
+// Bounded per-world high water marks. Session identity comes from the host.
+@derive(Copy)
+priv struct ActionStamp {
+    pub hi: u64
+    pub lo: u64
+    pub gen: u32
+    pub seq: u64
+    pub tick: u64
+}
+priv fn mark_action(mut history: Vec<ActionStamp>,next: ActionStamp) -> bool {
+    if next.seq == 0u64 || next.gen == 0u32 { return false }
+    let oldest = 0u64
+    for i in 0u64..history.len() {
+        let prev = history.view_of()[i]
+        if prev.hi == next.hi && prev.lo == next.lo {
+            if prev.gen == next.gen && prev.seq >= next.seq { return false }
+            let rows = history.view_of_mut()
+            rows[i] = next
+            return true
+        }
+        if prev.tick < history.view_of()[oldest].tick { oldest = i }
+    }
+    if history.len() < 1024u64 { history.push(next) }
+    else {
+        let rows = history.view_of_mut()
+        rows[oldest] = next
+    }
+    true
+}
+test "action sequences reject replays independently per player and menu generation" {
+    let history = Vec.new<ActionStamp>()
+    let a = ActionStamp { hi:1u64,lo:2u64,gen:5u32,seq:7u64,tick:42u64 }
+    assert mark_action(mut history,a)
+    assert !mark_action(mut history,a)
+    a.seq = 6u64
+    assert !mark_action(mut history,a)
+    a.lo = 3u64
+    assert mark_action(mut history,a)
+    a.lo = 2u64
+    a.gen = 6u32
+    assert mark_action(mut history,a)
+    assert history.len() == 2u64
+    a.seq = 0u64
+    assert !mark_action(mut history,a)
 }
 // Only ordinary polls acknowledge cached metadata. This hash is a bandwidth
 // hint, never a credential or an instruction to mutate either stack.
@@ -118,7 +163,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
     let seen: [u32; 32] = [0u32; 32]
     let handled = 0u64
     for i in 0u64..(queued+32u64) {
-        let req: [u8; 22] = [0u8; 22]
+        let req: [u8; 30] = [0u8; 30]
         let sender = 0u32
         let ack = 0u64
         if i < queued {
@@ -127,10 +172,10 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             req = action.bytes.clone()
             sender = action.sender
         } else {
-            let .Some((who,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_request_v8"),mut req) else { break }
+            let .Some((who,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_request_v9"),mut req) else { break }
             if n == 0u32 || who == 0u32 { continue }
             if req[0] == 0u8 && n == 21u32 { ack = wire.get_u64_le(req,13u64) }
-            else if n != (if extended_action(req[0]) { 21u32 } else { 13u32 }) { continue }
+            else if n != (if req[0] == 0u8 { 13u32 } else if extended_action(req[0]) { 29u32 } else { 21u32 }) { continue }
             sender = who
         }
         let token = wire.get_u64_le(req,if extended_action(req[0]) { 13u64 } else { 5u64 })
@@ -164,6 +209,10 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
         if cursor[24] > 0u8 && wire.get_u32_le(cursor,28u64) != menu.session_gen {
             let _ = return_cursor(sender,cursor)
             continue
+        }
+        if req[0] != 0u8 {
+            let seq = wire.get_u64_le(req,if extended_action(req[0]) { 21u64 } else { 13u64 })
+            if !mark_action(mut lease.value.history,ActionStamp { hi:hi,lo:lo,gen:menu.session_gen,seq:seq,tick:now }) { continue }
         }
         if req[0] == 1u8 && !store_subscription(hi,lo,m.hi,m.lo) { continue }
         if req[0] == 2u8 && !unsubscribe(hi,lo) { continue }
@@ -207,7 +256,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             if held[25] == 5u8 { wire.put_u64_le(mut p,18u64,held_hash(held)) }
             wire.put_u64_le(mut p,26u64,token)
             let end = 34u64
-            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v8"),p[0u64..end])
+            let _ = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v9"),p[0u64..end])
             continue
         }
         if held[25] == 5u8 { wire.put_u64_le(mut p,42u64,held_hash(held)) }
@@ -231,7 +280,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             len += cargo_len+2u64
         }
         let size = reuse_icons(mut p[0u64..len],ack)
-        let _: bool = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v8"),p[0u64..size])
+        let _: bool = marrow.Net.send_player(sender,prim.id_hash_full("dysoncubeproject:menu_v9"),p[0u64..size])
     }
     lease.value.pending_requests = move pending
 }
@@ -282,8 +331,8 @@ test "structure activation resolves the owned controller and server checks reach
     }
     let session = marrow.PlayerOpenMenu { owner_mod_hash:prim.id_hash_full("dyson-cube-marrow"),screen_id:MACHINE_SCREEN,is_vanilla_container:false,has_pos:true,dim:0i32,x:4i32,y:60i32,z:4i32,session_gen:27u32 }
     assert marrow.sim_set_player_open_menu(sim,1u32,.Some(session))
-    let channel = prim.id_hash_full("dysoncubeproject:menu_request_v8")
-    marrow.sim_push_packet(sim,channel,1u32,[1u8,26u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
+    let channel = prim.id_hash_full("dysoncubeproject:menu_request_v9")
+    marrow.sim_push_packet(sim,channel,1u32,[1u8,26u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
         let _ = on_server_tick()
         let .Some((a,b)) = subscription(7u64,8u64) else { assert false; return }
@@ -293,7 +342,7 @@ test "structure activation resolves the owned controller and server checks reach
     time.game_time = 4i64
     marrow.sim_set_world_info(sim,0i32,time)
     assert marrow.sim_set_dimension_name(sim,0i32,"minecraft:overworld")
-    marrow.sim_push_packet(sim,channel,1u32,[1u8,27u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
+    marrow.sim_push_packet(sim,channel,1u32,[1u8,27u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
         let _ = on_server_tick()
         let .Some((a,b)) = subscription(7u64,8u64) else { assert false; return }
@@ -301,7 +350,7 @@ test "structure activation resolves the owned controller and server checks reach
     }
     time.game_time = 5i64
     marrow.sim_set_world_info(sim,0i32,time)
-    marrow.sim_push_packet(sim,channel,1u32,[2u8,27u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
+    marrow.sim_push_packet(sim,channel,1u32,[2u8,27u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
         let _ = on_server_tick()
         let .Some((a,b)) = subscription(7u64,8u64) else { assert false; return }
@@ -312,7 +361,7 @@ test "structure activation resolves the owned controller and server checks reach
         panel.token = 1u64
         let replies = 0u32
         for i in 0u64..st.sent.len() {
-            if st.sent[i].channel != prim.id_hash_full("dysoncubeproject:menu_v8") { continue }
+            if st.sent[i].channel != prim.id_hash_full("dysoncubeproject:menu_v9") { continue }
             let bytes = st.sent[i].payload.view_of()
             if replies == 0u32 { assert bytes.len() == 58u64 } else { assert bytes.len() == 34u64 }
             assert receive_panel(mut panel,bytes)
@@ -323,7 +372,9 @@ test "structure activation resolves the owned controller and server checks reach
     })
     // A poll followed by a real action in one batch must not eat the click.
     let poll: [u8; 13] = [0u8,27u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8]
-    let click = poll.clone()
+    let click = [0u8;21]
+    for i in 0u64..13u64 { click[i] = poll[i] }
+    click[13] = 3u8
     click[0] = 1u8
     marrow.sim_push_packet(sim,channel,1u32,poll)
     marrow.sim_push_packet(sim,channel,1u32,click)
@@ -333,6 +384,14 @@ test "structure activation resolves the owned controller and server checks reach
         menu_server()
         assert subscription(7u64,8u64) == .Some((2u64,3u64))
     }
+    // A repeated action ID must not execute even with a changed opcode.
+    click[0] = 2u8
+    marrow.sim_push_packet(sim,channel,1u32,click)
+    provide { marrow.SimHost(sim) } {
+        menu_server()
+        assert subscription(7u64,8u64) == .Some((2u64,3u64))
+    }
+    click[13] = 4u8
     // An old queued unsubscribe must not cross a reopen.
     click[0] = 2u8
     marrow.sim_push_packet(sim,channel,1u32,poll)
@@ -421,7 +480,7 @@ priv fn sphere_refresh_due() -> bool needs { marrow.WorldRead } {
 
 test "queued actions have per-player and aggregate bounds and never retain polls" {
     let q = Vec.new<MenuRequest>()
-    let r = MenuRequest {sender:1u32,hi:1u64,lo:2u64,dim:0i32,x:0i32,y:0i32,z:0i32,tick:1u64,bytes:[0u8;22]}
+    let r = MenuRequest {sender:1u32,hi:1u64,lo:2u64,dim:0i32,x:0i32,y:0i32,z:0i32,tick:1u64,bytes:[0u8;30]}
     enqueue_action(mut q,r)
     assert q.len() == 0u64
     r.bytes[0] = 1u8

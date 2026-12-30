@@ -171,9 +171,12 @@ test "rail component bytes survive a fresh host and reject mismatched extraction
         r.meta_id = meta
         r.simulate = false
         assert component_io(mut b,r,defaults()) == 13i64 && rail_patch_len(b) == 0u64
+        marrow.sim_set_dimension_flags(sim,m.dim,marrow.DIM_FLAG_LOADED)
         assert recover_cargo(8u64,m)
-        let drops = marrow.sim_dropped_items_ex(sim)
-        assert drops.len() > 0u64 && drops[0].stack.aux_val == meta.to_u64()
+        let dropped = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
+            st.block_policy.container_drops[0].stack.aux_val
+        })
+        assert dropped == meta.to_u64()
         raw[64] = raw[64] ^ 1u8
         assert marrow.Save.save_blob(rail_key(8u64),raw[0u64..size.to_u64()])
         assert read_rail(8u64,m) is .None

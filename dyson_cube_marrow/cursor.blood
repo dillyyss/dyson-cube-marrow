@@ -29,7 +29,10 @@ priv fn return_cursor(id: u32,b: [u8; 40]) -> bool needs { marrow.Save, marrow.W
     empty[27] = 0u8
     wire.put_u64_le(mut empty,32u64,0u64)
     if !held_write(empty) { return false }
-    if marrow.WorldWrite.player_give(id,held_hash(b),meta,b[24].to_u32()) { return true }
+    if marrow.WorldWrite.player_give(id,held_hash(b),meta,b[24].to_u32()) {
+        let _ = marrow.WorldWrite.player_save(id)
+        return true
+    }
     let _ = held_write(b)
     false
 }
@@ -184,6 +187,7 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
         }
         return false
     }
+    if slot != 0u8 { let _ = marrow.WorldWrite.player_save(id) }
     true
 }
 priv fn settle_cursor(old: [u8;40],next: [u8;40],net: i64) -> bool needs { marrow.Save } {
@@ -233,7 +237,9 @@ test "right split, deposit one, stale session and close recovery" {
         let .Some(c) = held_read(1u64,2u64) else { assert false; return }
         let .Some(r) = read_rail(8u64,m) else { assert false; return }
         assert r[40] == 1u8 && c[24] == 4u8
+        marrow.sim_clear_player_saves(sim)
         assert return_cursor(1u32,c)
+        assert marrow.sim_player_saves(sim).len() == 1u64
         assert marrow.WorldRead.player_slot_get(1u32,0u16).amount == 8i64
     }
 }
@@ -330,7 +336,10 @@ priv fn swap_cursor(id: u32,slot: u8,at: u64,held: [u8; 40],rail: [u8; 16448],ki
     if removed.moved == 0i64 { return false }
     if removed.moved == -count.to_i64() {
         let put = marrow.WorldWrite.player_inventory_transfer(id,index,into,carried,held[24].to_i64(),0u16,false)
-        if put.moved == held[24].to_i64() && held_write(next) { return true }
+        if put.moved == held[24].to_i64() && held_write(next) {
+            let _ = marrow.WorldWrite.player_save(id)
+            return true
+        }
         if put.moved > 0i64 { let _ = marrow.WorldWrite.player_inventory_transfer(id,index,into,carried,-put.moved,0u16,false) }
     }
     let _ = marrow.WorldWrite.player_inventory_transfer(id,index,from,meta,-removed.moved,0u16,false)

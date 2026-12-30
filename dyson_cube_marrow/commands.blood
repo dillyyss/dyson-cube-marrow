@@ -157,11 +157,34 @@ priv fn apply_operator(level: u8,line: str) -> Option<str> needs { marrow.Save }
     let what = if beam { "beams" } else { "solar panels" }
     .Some("Set ${what} for sphere '${name}' to ${value}")
 }
-pub fn on_command_exec() -> bool needs { marrow.Core, marrow.Save, marrow.Net } {
+priv fn command_feedback(msg: str) -> bool needs { marrow.WorldWrite } {
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..msg.len() {
+        let ch = msg.byte(i)
+        if ch < 32u8 { return false }
+        if ch == 34u8 || ch == 92u8 { out.push_byte(92u8) }
+        out.push_byte(ch)
+    }
+    let safe = std.text.from_utf8_slice(out.view_of()) catch { _ => return false }
+    marrow.WorldWrite.command_send_success("{\"text\":\"${safe}\"}",true)
+}
+test "operator feedback requires a valid command source and admin broadcast permission" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        assert !command_feedback("no source")
+        marrow.sim_set_command_exec_active(sim,true,1u8)
+        assert !command_feedback("no broadcast")
+        marrow.sim_set_command_exec_active(sim,true,4u8)
+        assert command_feedback("Set beams for sphere 'a\"b\\c' to 1")
+        assert marrow.sim_command_success_len(sim) == 1u64
+    }
+}
+pub fn on_command_exec() -> bool needs { marrow.Core, marrow.Save, marrow.WorldWrite } {
     let ev = marrow.current_command_event()
     let .Some(msg) = apply_operator(ev.perm_level,ev.text.trim()) else { return false }
     marrow.Core.cancel_event()
-    let _ = marrow.Net.send_system_message(ev.sender_id,marrow.MSG_KIND_SYSTEM,msg)
+    let _ = command_feedback(msg)
     true
 }
 test "operator level, UUID identity and named sphere clamping" {
