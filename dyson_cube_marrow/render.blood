@@ -87,11 +87,9 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     }
     let old_pitch = v.pitch
     let old_yaw = v.yaw
-    let urgent = m.receiver
     if !m.receiver {
         let .Some(record) = read_rail(at,m) else { return }
         let shot = wire.get_u64_le(record,48u64)
-        urgent = shot != v.shot || record[3] != v.charge
         v.charge = record[3]
         v.shot = shot
     }
@@ -103,7 +101,8 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
         if !write_angles(at,m,v.pitch,v.yaw) { return }
     }
     let cells = lease.value.slots.view_of_mut(); cells[i] = v.clone()
-    if !fresh && !urgent && (marrow.Core.tick()+i)%5u64 != 0u64 { return }
+    // A player can enter tracking range on any tick. Send the same bounded
+    // snapshot cadence for idle and charging controllers, scoped to this chunk.
     let p: [u8; 43] = [0u8; 43]
     wire.put_u64_le(mut p,35u64,now)
     p[34] = v.charge
@@ -525,4 +524,35 @@ test "world reload clears only transient cooldown and retains launch, ramp, carg
         let .Some((pitch,yaw)) = saved_angles(8u64,m) else { assert false; return }
         assert pitch == 49.0f32 && yaw == 86.0f32
     }
+}
+
+test "an idle rail offers a current pose on every tracking tick" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m = Machine { dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:8u64,lo:9u64 }
+    marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    assert marrow.sim_set_dimension_name(sim,0i32,"minecraft:overworld")
+    marrow.sim_set_world_info(sim,0i32,marrow.world_info_empty())
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        assert reset_angles(8u64,m)
+        for i in 0u64..6u64 {
+            marrow.sim_advance_tick(sim)
+            track_machine(0u64,8u64,m)
+        }
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        let count = 0u64
+        let prev = 0u64
+        for i in 0u64..st.sent.len() {
+            if st.sent[i].channel != prim.id_hash_full("dysoncubeproject:pose_v4") { continue }
+            let p = st.sent[i].payload.view_of()
+            assert p.len() == 43u64 && p[0] == 1u8 && p[34] == 0u8
+            let tick = wire.get_u64_le(p,35u64)
+            if count > 0u64 { assert tick == prev+1u64 }
+            prev = tick
+            count += 1u64
+        }
+        assert count == 6u64
+    })
 }
