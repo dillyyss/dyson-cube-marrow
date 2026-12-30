@@ -88,3 +88,70 @@ test "published outlines follow the receiver rim, lens gaps and ejector feet" {
         })
     }
 }
+
+// The vanilla outline pass can leave sky-coloured lines over later instanced
+// geometry. Restrict replacement to live raised receiver cells.
+priv fn receiver_target(scene: Scene,dim: i32) -> Option<[i32; 6]> needs { marrow.WorldRead } {
+    let .Some(hit) = marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID) else { return .None }
+    if hit.target_kind != marrow.TARGET_BLOCK { return .None }
+    let x = hit.target_bx
+    let y = hit.target_by
+    let z = hit.target_bz
+    if !marrow.WorldRead.is_loaded(dim,x >> 4i32,z >> 4i32) { return .None }
+    let .Some(id) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return .None }
+    if id == 0u32 || id == marrow.BLOCK_UNLOADED || marrow.WorldRead.get_block(dim,x,y,z) != id { return .None }
+    for i in 0u64..scene.slots.len() {
+        let v = scene.slots.view_of()[i].clone()
+        if v.kind != 2u8 || v.dim != dim || y <= v.y { continue }
+        if structure_child(true,x-v.x,y-v.y,z-v.z) && visible_machine(v,dim) {
+            return .Some([x,y,z,x-v.x,y-v.y,z-v.z])
+        }
+    }
+    .None
+}
+
+priv fn receiver_edges(dx: i32,dy: i32,dz: i32,origin: [f64; 3]) -> Vec<marrow.BeamSegment> {
+    let lines = Vec.new<marrow.BeamSegment>()
+    if dy <= 0i32 { return lines }
+    for j in 0u32..17u32 {
+        let .Some(b) = local_box(true,j,dx,dy,dz) else { continue }
+        for axis in 0u64..3u64 {
+            for corner in 0u64..4u64 {
+                let a = [0.0f32; 3]
+                let end = [0.0f32; 3]
+                for k in 0u64..3u64 {
+                    let d = (axis+k)%3u64
+                    let high = (k == 1u64 && (corner & 1u64) != 0u64) || (k == 2u64 && corner >= 2u64)
+                    let lo = (origin[d]+b[d]/16.0f64-0.002f64).to_f32()
+                    let hi = (origin[d]+b[d+3u64]/16.0f64+0.002f64).to_f32()
+                    a[d] = if high { hi } else { lo }
+                    end[d] = if high || k == 0u64 { hi } else { lo }
+                }
+                lines.push(marrow.BeamSegment {
+                    rel_start:a,rel_end:end,width:2.0f32,glow_or_dash:0.0f32,
+                    rgba_start:0x66000000u32,rgba_end:0x66000000u32,
+                    uv_flags:[marrow.BEAM_PIXEL_WIDTH,0u16,0u16,0u16]
+                })
+            }
+        }
+    }
+    lines
+}
+
+priv fn draw_receiver_target(scene: Scene,cam: marrow.CameraPose) needs { marrow.WorldRead, marrow.Gpu } {
+    let .Some(t) = receiver_target(scene,cam.dim) else { return }
+    let lines = receiver_edges(t[3],t[4],t[5],[t[0].to_f64()-cam.x,t[1].to_f64()-cam.y,t[2].to_f64()-cam.z])
+    if lines.len() > 0u64 { marrow.Gpu.line_draw(lines.view_of(),false) }
+}
+
+test "receiver hover lines stay depth tested and follow the rim" {
+    let origin = [0.0f64; 3]
+    assert receiver_edges(0i32,0i32,0i32,origin).len() == 0u64
+    assert receiver_edges(1i32,3i32,0i32,origin).len() == 0u64
+    let lines = receiver_edges(1i32,2i32,0i32,origin)
+    assert lines.len() >= 12u64
+    for i in 0u64..lines.len() {
+        assert lines.view_of()[i].uv_flags[0] == marrow.BEAM_PIXEL_WIDTH
+        assert lines.view_of()[i].rel_end[1] < 0.51f32
+    }
+}
