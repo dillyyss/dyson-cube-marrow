@@ -76,11 +76,14 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
     let meta = carried
     let incoming: u64 = 0u64
     let capacity: u8 = 64u8
-    let rail: [u8; 16448] = [0u8; 16448]
+    let rail_store = Vec.filled<u8>(64u64,0u8)
     if slot == 0u8 {
         if m.receiver || (old[24] != 0u8 && held_rail_kind(old) == 0u8) { return false }
-        let .Some(b) = read_rail(at,m) else { return false }
-        rail = b
+        let .Some(stored_record_rail_buf) = read_rail(at,m) else { return false }
+        rail_store = move stored_record_rail_buf
+    }
+    let rail = rail_store.view_of()
+    if slot == 0u8 {
         count = rail[40]
         capacity = rail_item_max(rail)
         kind = rail[41]
@@ -154,7 +157,8 @@ priv fn cursor_move(id: u32,m: Machine,at: u64,gen: u32,op: u8,old: [u8; 40],lim
     next[27] = if next[24] == 0u8 || meta == 0u32 { 0u8 } else if old[24] == 0u8 { 1u8 } else { old[27] }
     if old[24] == 0u8 && meta != 0u32 && !stage_patch(next,meta) { return false }
     if slot != 0u8 && marrow.WorldWrite.player_inventory_transfer(id,slot.to_u16()-1u16,hash,meta,delta,0u16,true).moved != delta { return false }
-    let updated = rail.clone()
+    let updated_buf = copy_record(rail,if slot == 0u8 && carried != 0u32 { RAIL_MAX } else { 0u64 })
+    let updated = updated_buf.view_of_mut()
     if slot == 0u8 && delta > 0i64 && count == 0u8 && !set_rail_meta(mut updated,carried) { return false }
     if delta > 0i64 && !held_write(next) { return false }
     let applied: bool = false
@@ -235,7 +239,8 @@ test "right split, deposit one, stale session and close recovery" {
         assert !cursor_click(1u32,m,8u64,8u32,77u8,b)
         assert cursor_click(1u32,m,8u64,7u32,77u8,b)
         let .Some(c) = held_read(1u64,2u64) else { assert false; return }
-        let .Some(r) = read_rail(8u64,m) else { assert false; return }
+        let .Some(r_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let r = r_rail_buf.view_of_mut()
         assert r[40] == 1u8 && c[24] == 4u8
         marrow.sim_clear_player_saves(sim)
         assert return_cursor(1u32,c)
@@ -264,7 +269,8 @@ priv fn drag_slots(id: u32,m: Machine,at: u64,gen: u32,held: [u8; 40],mask: u64,
         if (mask & (1u64 << i)) == 0u64 { continue }
         if i == 0u64 {
             if m.receiver || held_rail_kind(held) == 0u8 { continue }
-            let .Some(b) = read_rail(at,m) else { return }
+            let .Some(b_rail_buf) = read_rail(at,m) else { return }
+            let b = b_rail_buf.view_of_mut()
             if b[40] >= std.num.min(held_max(held),64u8) || (b[41] != 0u8 && (b[41] != held_rail_kind(held) || !matches_rail(b,meta))) { continue }
         } else {
             let s = marrow.WorldRead.player_slot_get(id,i.to_u16()-1u16)
@@ -301,7 +307,8 @@ test "drag divides across player and machine, retaining the remainder" {
         assert held_write(b)
         drag_slots(1u32,m,8u64,5u32,b,7u64,false)
         let .Some(after) = held_read(1u64,2u64) else { assert false; return }
-        let .Some(r) = read_rail(8u64,m) else { assert false; return }
+        let .Some(r_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let r = r_rail_buf.view_of_mut()
         assert r[40] == 3u8 && after[24] == 2u8
         assert marrow.WorldRead.player_slot_get(1u32,0u16).amount == 3i64
         assert marrow.WorldRead.player_slot_get(1u32,1u16).amount == 3i64
@@ -311,7 +318,7 @@ test "drag divides across player and machine, retaining the remainder" {
     }
 }
 
-priv fn swap_cursor(id: u32,slot: u8,at: u64,held: [u8; 40],rail: [u8; 16448],kind: u8,count: u8,incoming: u64,capacity: u8,meta: u32,carried: u32) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
+priv fn swap_cursor(id: u32,slot: u8,at: u64,held: [u8; 40],rail: [u8],kind: u8,count: u8,incoming: u64,capacity: u8,meta: u32,carried: u32) -> bool needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
     let next = held.clone()
     next[24] = count
     next[25] = kind
@@ -320,7 +327,8 @@ priv fn swap_cursor(id: u32,slot: u8,at: u64,held: [u8; 40],rail: [u8; 16448],ki
     next[27] = if meta == 0u32 { 0u8 } else if held[27] == 1u8 { 2u8 } else { 1u8 }
     if meta != 0u32 && !stage_patch(next,meta) { return false }
     if slot == 0u8 {
-        let replacement = rail.clone()
+        let replacement_buf = copy_record(rail,RAIL_MAX)
+        let replacement = replacement_buf.view_of_mut()
         replacement[40] = held[24]
         replacement[41] = held_rail_kind(held)
         if replacement[41] == 0u8 || !set_rail_meta(mut replacement,carried) { return false }
@@ -356,7 +364,8 @@ test "single selection swaps unlike components in player and ejector slots" {
     let m = Machine {dim:0i32,x:0i32,y:60i32,z:0i32,receiver:false,hi:1u64,lo:2u64}
     provide { marrow.SimHost(sim) } {
         assert reset_rail(8u64,m)
-        let .Some(r) = read_rail(8u64,m) else { assert false; return }
+        let .Some(r_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let r = r_rail_buf.view_of_mut()
         r[40] = 4u8
         r[41] = 2u8
         assert save_rail(8u64,r)
@@ -367,7 +376,8 @@ test "single selection swaps unlike components in player and ejector slots" {
         assert held_write(b)
         drag_slots(1u32,m,8u64,5u32,b,1u64,false)
         let .Some(c) = held_read(1u64,2u64) else { assert false; return }
-        let .Some(after) = read_rail(8u64,m) else { assert false; return }
+        let .Some(after_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let after = after_rail_buf.view_of_mut()
         assert c[24] == 4u8 && c[25] == 2u8 && after[40] == 11u8 && after[41] == 3u8
         let stack = marrow.StackHandle {key:resource.key_from_bits(prim.id_hash_full(rail_id(1u8))),amount:9i64,aux_val:0u64}
         assert marrow.WorldWrite.set_player_slot(1u32,0u16,stack)
@@ -383,7 +393,8 @@ priv fn collect_matching(id: u32,m: Machine,at: u64,gen: u32,held: [u8; 40],targ
     if target > 36u8 || held[24] == 0u8 || held[24] >= held_max(held) || gen == 0u32 || wire.get_u32_le(held,28u64) != gen { return }
     if target == 0u8 {
         if m.receiver { return }
-        let .Some(r) = read_rail(at,m) else { return }
+        let .Some(r_rail_buf) = read_rail(at,m) else { return }
+        let r = r_rail_buf.view_of_mut()
         if r[40] != 0u8 { return }
     } else if !marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(id,target.to_u16()-1u16)) { return }
     let current = held.clone()
@@ -395,7 +406,8 @@ priv fn collect_matching(id: u32,m: Machine,at: u64,gen: u32,held: [u8; 40],targ
             let amount: i64 = 0i64
             if slot == 0u8 {
                 if m.receiver || held_rail_kind(held) == 0u8 { continue }
-                let .Some(r) = read_rail(at,m) else { return }
+                let .Some(r_rail_buf) = read_rail(at,m) else { return }
+                let r = r_rail_buf.view_of_mut()
                 if r[41] != held_rail_kind(held) || !matches_rail(r,meta) { continue }
                 amount = r[40].to_i64()
             } else {

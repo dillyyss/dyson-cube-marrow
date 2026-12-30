@@ -37,7 +37,7 @@ Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies t
 | ClientSubscribeSphereMessage | menu, persistence | Validated session and sender. Server resolves the ID instead of accepting arbitrary IDs. |
 | DysonSphereSyncMessage | menu | Four-tick refresh and initial snapshot scoped to the viewer. No unrelated sphere or subscriber records. |
 | NumberUtils | screen | Grouping, ratios and suffixes. Local post-alpha build matches Java DecimalFormat at tested binary halfway cases for power and progress. In-world display remains unverified. Panel DecimalFormat values use JVM symbols, including localized digits. |
-| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. Menu v9 transports verified component patches to the owner. No global client copy of private records. |
+| ClientDysonSphere | screen | Current authorized menu only, cleared on world and dimension changes. Menu v10 transports host-filtered previews to the owner. No global client copy of private records. |
 | DysonSphereProgressSavedData | persistence, commands | Indexed UUID and named operator records. Legacy detached records need a new reference to become enumerable. |
 | DysonSphereStructure | lib, power | Counts, generation and consumption. Extreme integer behavior needs further comparison. |
 
@@ -60,7 +60,7 @@ Generation follows signed Java multiplication and refill. Negative balances cann
 
 The isolated Windows build uses [Marrow 0.3.20](https://github.com/MarrowMC/marrow/releases/tag/v0.3.20), Blood 0.0.25 and Minecraft 26.4.1. The 108 automated checks include 102 core checks and six model checks. Simulator coverage includes simultaneous cursor and cargo patches over 12 KB each, cache invalidation, creative cloning and survival refusal, a partial player transfer and reversal calculation, custom stack limits, command demotion, delayed poses, signed capacity, charge timing and per-item launch order. The simulator does not test GPU pixels or process crashes.
 
-- The [host serializer](https://github.com/MarrowMC/marrow/blob/v0.3.19/host/src/mc264/java/com/marrow/mc264/Mc264StackSerializer.java) encodes max_stack_size as tagged big-endian NBT. Empty, malformed, removed or out-of-range overrides are refused. Component patches over 16,384 bytes remain a local limit. The six unlock criteria use the native 26.4.1 recipes field.
+- The [host serializer](https://github.com/MarrowMC/marrow/blob/v0.3.19/host/src/mc264/java/com/marrow/mc264/Mc264StackSerializer.java) encodes max_stack_size as tagged big-endian NBT. Empty, malformed, removed or out-of-range overrides are refused. This historical 16 KiB limit was superseded in menu v10. The six unlock criteria use the native 26.4.1 recipes field.
 - Player inventory writes, external FE transfers, drops and Save writes do not share a transaction. Net movement is reconciled on partial quick moves and cursor clicks. Failed recovery writes or interruption between commits still need fault testing.
 - The new block_outline_boxes read and block_set_pick_item override do not forward mining cracks. Existing set_block_shape already sets the plain controller pick item. Empty channels clear the override and depend on the registered empty shape. Compare the empty upper ejector cell and lens gaps in-world.
 - No equivalent found for arbitrary dimension fixed time, the level random stream, enumeration of old unindexed Save records or gamerule-aware sendSuccess operator feedback. A server-wide broadcast would disclose commands to nonoperators. Suggestion lists remain bounded to 128 words and demotion clears the per-player list at refresh.
@@ -84,7 +84,6 @@ An expired pose retains its server tick until the slot is reused or the client c
 
 - Checked Java generation and refill against the signed 32-bit multiply, add and minimum. At the accepted positive configuration limits, ceiling division and the 64-item ramp cost fit the existing wide intermediates. The Java ejector uses Math.pow and double arithmetic. Negative capacity or energy caused by overflow remains clamped at unsigned transfer boundaries. Exact negative transfers would violate conservation.
 - The SDK has no JVM formatting-locale or DecimalFormat symbols service. Minecraft translation selection alone cannot determine the user's numeric separators.
-- The 16 KiB canonical patch cap is local. Larger patches need bounded fragmentation, reassembly, persistence and backpressure across both endpoints. Redacted components require a lossless host transfer operation. The detached-container rollback changes do not give the custom menu atomic player, port and Save commits.
 - Full break overlays still need client breaker IDs and stages. Custom daylight needs the dimension's fixed or dynamic clock. Exact drops need level RNG access. Operator broadcast needs command-source recipient filtering and localized feedback.
 - No in-world verification, installation or publication of this checkpoint.
 
@@ -97,6 +96,24 @@ This section supersedes older SDK notes above. Build-Local.ps1 passed 107 core c
 - Level-four commands send escaped literal components via command_send_success with admin feedback enabled. Host permission and source checks apply. The panel uses number_format_symbols for Java DecimalFormat values, including grouping, minus signs, decimal separators and localized digits. Short unscaled NumberUtils values keep Java integer spelling.
 - Menu v9 carries increasing action IDs. The server checks player UUID, active generation, target, permissions and reach before applying an action. High water marks cover the latest generation per player in a bounded 1,024-entry world-local table. They expire on eviction or world reload. Polls do not consume IDs. Committed player transfers request a cooldown-limited player_save. Refusal to queue a save never retries the transfer. This cannot make separate saves crash-atomic.
 - The original MultiblockStructureBlockEntity.clientTick moves each active breaker entry from the child to the controller on that client. WorldRead.breaking_overlays reads it, but WorldWrite.set_block_destroy_progress is server-only. A separate mesh cannot remove the original entry or redirect vanilla resource-pack rendering. A scoped client-side retarget of an existing breaker entry is still needed. No client-authoritative broadcasts were added.
-- Further implementation work includes large component transfer framing. The 16 KiB patch limit remains a local limit. Lossy or redacted patches remain refused. Custom integer item components need host registration. No inferred clock angles or fabricated projectile texture.
 
 Idle ejectors now emit a pose every server tick on the controller chunk tracking channel. A six-tick simulator check verifies the packet size, idle state and consecutive timestamps. A client still needs the actual controller loaded before accepting a pose. Network framing, packet loss and large installations with more than 128 simultaneous pose messages per client tick require live checks.
+
+## Local menu v10 checkpoint
+
+Marrow 0.3.26 and Blood 0.0.26 for MC 26.4.1. The release build passed 110 core and six generated model checks including cached results. Six packaged shader binaries verified. No gameplay validation in this pass.
+
+- The private server record uses component_read and verifies a lossless component_merge round trip. Only component_export supplies preview bytes. SimHost cannot prove live recursive loot seed filtering. Confirm with a nested loot-bearing stack on an isolated server.
+- Legacy cargo records retain their 64-byte header. A length of 65535 introduces a 32-bit length before the patch. Menu cargo has the corresponding extended footer. Each canonical patch and preview is bounded at 262144 bytes. Unsupported replacements fail before overwriting the existing stack.
+- Each authorized poll returns at most one page of 32752 data bytes with a 74-byte header. The viewer tracks one assembly per open menu. Token, ordering, length and content digest checks precede display. Tests cover two 82 KB items, reordered and duplicate pages, corruption and retry, persistence at the exact limit and rejection one byte above it.
+- Manual checks still include latency with two players, reconnect during transfer, visual comparisons, and actual host save and reload. Separate player, machine and external energy writes remain vulnerable to abrupt process failure. [#4003](https://github.com/MarrowMC/marrow/issues/4003) was declined. Retain reservation, compensation, save requests and replay checks.
+
+### Verified SDK boundaries
+
+- [#4055](https://github.com/MarrowMC/marrow/issues/4055) Read-only mining overlays cannot retarget an existing child crack on the client.
+- [#4057](https://github.com/MarrowMC/marrow/issues/4057) Server solar angle for custom level timelines merged in PR 4061 for 0.3.27. The 0.3.26 release cannot query this angle.
+- [#4058](https://github.com/MarrowMC/marrow/issues/4058) Custom integer item component registration and effective defaults for upstream attachment overrides.
+- [#4060](https://github.com/MarrowMC/marrow/issues/4060) Detached records from before indexing cannot be discovered without a known key. New saves maintain their own catalog.
+- [#4062](https://github.com/MarrowMC/marrow/issues/4062) Static suggestions permit 128 words per argument. Prefix-aware lookup is needed for larger catalogs.
+- [#4063](https://github.com/MarrowMC/marrow/issues/4063) The client item intern ceiling is 256 KiB. The decision to cap raw server patches at the same size is local and conservative.
+- [#4064](https://github.com/MarrowMC/marrow/issues/4064) Charge arcs use a separate random stream. Exact client level visual draws are unavailable.

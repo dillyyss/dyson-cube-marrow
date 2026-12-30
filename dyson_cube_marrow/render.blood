@@ -19,6 +19,7 @@ priv fn idle_motion() -> Motion {
     Motion {kind:0u8,dim:0i32,x:0i32,y:0i32,z:0i32,pitch:0.0f32,yaw:0.0f32,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32}
 }
 priv struct Scene {
+    pub pages: IconPages
     pub action_seq: u64
     pub history: Vec<ActionStamp>
     pub pending_requests: Vec<MenuRequest>
@@ -37,7 +38,7 @@ priv struct Scene {
     pub panel: Panel
 }
 priv fn new_scene() -> Scene {
-    Scene { action_seq:0u64,history:Vec.new<ActionStamp>(),pending_requests:Vec.new<MenuRequest>(),slots:Vec.filled<Motion>(128u64,idle_motion()),meshes:[0u32; 6],textures:[0u32; 6],world_epoch:0u64,dim_epoch:0u64,epoch:0u64,parts_ready:false,retry_parts:0u64,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
+    Scene { pages:empty_pages(),action_seq:0u64,history:Vec.new<ActionStamp>(),pending_requests:Vec.new<MenuRequest>(),slots:Vec.filled<Motion>(128u64,idle_motion()),meshes:[0u32; 6],textures:[0u32; 6],world_epoch:0u64,dim_epoch:0u64,epoch:0u64,parts_ready:false,retry_parts:0u64,electric:0u32,jitter:0u64,beam:0u32,preview:0u32,panel:blank_panel() }
 }
 priv fn advance_pose(mut v: Motion,w: marrow.WorldInfo) {
     let angle: f32 = solar_phase(w.day_time)*360.0f32
@@ -88,7 +89,8 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     let old_pitch = v.pitch
     let old_yaw = v.yaw
     if !m.receiver {
-        let .Some(record) = read_rail(at,m) else { return }
+        let .Some(record_rail_buf) = read_rail(at,m) else { return }
+        let record = record_rail_buf.view_of_mut()
         let shot = wire.get_u64_le(record,48u64)
         v.charge = record[3]
         v.shot = shot
@@ -322,6 +324,7 @@ priv fn refresh_identity(mut scene: Scene,id: marrow.WorldIdentity) {
     if scene.world_epoch == id.world_epoch && scene.dim_epoch == id.dim_epoch { return }
     scene.world_epoch = id.world_epoch
     scene.dim_epoch = id.dim_epoch
+    scene.pages = empty_pages()
     scene.panel = blank_panel()
     scene.jitter = 0u64
     scene.retry_parts = 0u64
@@ -510,7 +513,8 @@ test "world reload clears only transient cooldown and retains launch, ramp, carg
         encode_machine(mut buf.view_of_mut(),8u64,m)
         assert marrow.Save.save_blob(DIRECTORY,buf.view_of())
         assert reset_rail(8u64,m) && write_angles(8u64,m,49.0f32,86.0f32)
-        let .Some(rail) = read_rail(8u64,m) else { assert false; return }
+        let .Some(rail_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let rail = rail_rail_buf.view_of_mut()
         rail[1] = 4u8
         rail[2] = 22u8
         rail[40] = 13u8
@@ -518,7 +522,8 @@ test "world reload clears only transient cooldown and retains launch, ramp, carg
         wire.put_u64_le(mut rail,48u64,900u64)
         assert save_rail(8u64,rail)
         assert on_world_load()
-        let .Some(after) = read_rail(8u64,m) else { assert false; return }
+        let .Some(after_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let after = after_rail_buf.view_of_mut()
         rail[2] = 0u8
         for i in 0u64..64u64 { assert rail[i] == after[i] }
         let .Some((pitch,yaw)) = saved_angles(8u64,m) else { assert false; return }

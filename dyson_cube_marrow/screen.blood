@@ -32,16 +32,16 @@ priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Ne
     defer marrow.state_release<Scene>(move lease)
     refresh_identity(mut lease.value,marrow.WorldRead.world_identity())
     let buf: [u8; 32829] = [0u8; 32829]
-    if !active { lease.value.panel = blank_panel() }
+    if !active { lease.value.panel = blank_panel(); lease.value.pages = empty_pages() }
     if active && lease.value.panel.token == 0u64 { lease.value.panel.token = std.num.max(1u64,marrow.Core.wall_time_ns()) }
     for i in 0u32..16u32 {
-        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v9"),mut buf) else { break }
+        let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:menu_v10"),mut buf) else { break }
         if !active || n < 34u32 || n > 32828u32 { continue }
-        let _ = receive_items(mut lease.value.panel,mut buf[0u64..n.to_u64()])
+        let _ = accept_frame(mut lease.value,mut buf[0u64..n.to_u64()])
     }
     if !active { return }
     lease.value.panel.age += 1u32
-    if lease.value.panel.age > 40u32 { lease.value.panel = blank_panel(); return }
+    if lease.value.panel.age > 40u32 { lease.value.panel = blank_panel(); lease.value.pages = empty_pages(); return }
     let req: [u8; 29] = [0u8; 29]
     req[0] = lease.value.panel.pending
     wire.put_u32_le(mut req,1u64,wire.get_u32_le(lease.value.panel.packet,0u64))
@@ -54,11 +54,15 @@ priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Ne
         wire.put_u64_le(mut req,size,lease.value.action_seq)
         size += 8u64
     }
-    if req[0] == 0u8 && lease.value.panel.icon_ack != 0u64 {
+    if req[0] == 0u8 && lease.value.pages.next > 0u64 {
+        wire.put_u64_le(mut req,13u64,lease.value.pages.signature)
+        wire.put_u32_le(mut req,21u64,lease.value.pages.next.to_u32())
+        size = 25u64
+    } else if req[0] == 0u8 && lease.value.panel.icon_ack != 0u64 {
         wire.put_u64_le(mut req,13u64,lease.value.panel.icon_ack)
         size = 21u64
     }
-    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v9"),req[0u64..size]) {
+    if marrow.Net.send_server(prim.id_hash_full("dysoncubeproject:menu_request_v10"),req[0u64..size]) {
         lease.value.panel.pending = 0u8
         if n == 13u64 { lease.value.panel.drag = 0u64 }
     }
@@ -263,13 +267,15 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
     refresh_identity(mut lease.value,marrow.WorldRead.world_identity())
+    let loading = lease.value.pages.next != 0u64
     let p: [u8; 50] = lease.value.panel.packet.clone()
-    if !valid_panel(p) { return }
+    if !valid_panel(p) && !loading { return }
     marrow.Ui.capture_mouse()
     let (vw,vh) = marrow.Ui.viewport()
     let x: f32 = std.f32.floor((vw-176.0f32)/2.0f32)
     let y: f32 = std.f32.floor((vh-184.0f32)/2.0f32)
     atlas(x,y,0.0f32,0.0f32,176.0f32,184.0f32)
+    if !valid_panel(p) { return }
     let (mx,my) = marrow.Input.mouse_pos()
     let ray: bool = p[4] == 2u8
     let title: str = if ray { "block.dysoncubeproject.ray_receiver_controller" } else { "block.dysoncubeproject.em_railejector_controller" }
@@ -336,6 +342,11 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
     }
 
     let buttons = marrow.Input.mouse_buttons()
+    if loading {
+        lease.value.panel.previous_buttons = buttons
+        lease.value.panel.down = (buttons & 3u32) != 0u32
+        return
+    }
     let down: bool = (buttons & 3u32) != 0u32
     let right: bool = (buttons & 2u32) != 0u32
     let shift = marrow.Input.key_down(340u32) || marrow.Input.key_down(344u32)
@@ -533,11 +544,71 @@ test "Titanium button has a 16 pixel hit box around its 14 pixel sprite" {
     assert !addon_hover(62.0f32,77.0f32,62.0f32,24.0f32,112.0f32,52.0f32)
 }
 
-// v8 enforces component stack limits and carries an optional canonical ejector patch after the cursor patch.
+// One bounded page per validated poll. The client may only request an
+// offset into its own current menu state. No snapshot is held server-side.
+priv const PAGE_DATA: u64 = 32752u64
+priv struct IconPages {
+    pub signature: u64
+    pub next: u64
+    pub data: Vec<u8>
+}
+priv fn empty_pages() -> IconPages { IconPages { signature:0u64,next:0u64,data:Vec.new<u8>() } }
+priv fn icon_page(p: [u8],partial: u64,offset: u64,mut frame: [u8]) -> u64 {
+    if p.len() <= 32828u64 || p.len() > PANEL_MAX || frame.len() < 74u64+PAGE_DATA { return 0u64 }
+    let sig = icon_signature(p)
+    if sig == 0u64 { return 0u64 }
+    let total = p.len()-58u64
+    let start = if partial == sig && offset < total && offset%PAGE_DATA == 0u64 { offset } else { 0u64 }
+    let n = std.num.min(PAGE_DATA,total-start)
+    for j in 0u64..58u64 { frame[j] = p[j] }
+    frame[4] = frame[4] | 16u8
+    wire.put_u64_le(mut frame,58u64,sig)
+    wire.put_u32_le(mut frame,66u64,total.to_u32())
+    wire.put_u32_le(mut frame,70u64,start.to_u32())
+    for j in 0u64..n { frame[74u64+j] = p[58u64+start+j] }
+    74u64+n
+}
+priv fn accept_frame(mut scene: Scene,mut frame: [u8]) -> bool needs { marrow.Ui } {
+    if frame.len() < 34u64 || frame.len() > 32828u64 { return false }
+    if (frame[4]&16u8) == 0u8 {
+        if !receive_items(mut scene.panel,mut frame) { return false }
+        if scene.pages.next != 0u64 { scene.pages = empty_pages() }
+        return true
+    }
+    if frame.len() <= 74u64 || scene.panel.token == 0u64 || wire.get_u64_le(frame,50u64) != scene.panel.token { return false }
+    let sig = wire.get_u64_le(frame,58u64)
+    let total = wire.get_u32_le(frame,66u64).to_u64()
+    let start = wire.get_u32_le(frame,70u64).to_u64()
+    if sig == 0u64 || total+58u64 <= 32828u64 || total+58u64 > PANEL_MAX || start >= total || start%PAGE_DATA != 0u64 { return false }
+    let n = std.num.min(PAGE_DATA,total-start)
+    if frame.len() != 74u64+n { return false }
+    if start == 0u64 {
+        if scene.pages.signature == sig && scene.pages.next > 0u64 { return false }
+        scene.pages = IconPages { signature:sig,next:0u64,data:Vec.filled<u8>(total+58u64,0u8) }
+        scene.panel.pending = 0u8
+        scene.panel.drag = 0u64
+    }
+    if scene.pages.signature != sig || scene.pages.next != start || scene.pages.data.len() != 58u64+total { return false }
+    let complete = start+n == total
+    let accepted = false
+    {
+        let bytes = scene.pages.data.view_of_mut()
+        for j in 0u64..58u64 { bytes[j] = frame[j] }
+        bytes[4] = bytes[4]&239u8
+        for j in 0u64..n { bytes[58u64+start+j] = frame[74u64+j] }
+        if complete && icon_signature(bytes) == sig { accepted = receive_items(mut scene.panel,mut bytes) }
+    }
+    if complete { scene.pages = empty_pages(); return accepted }
+    scene.pages.next = start+n
+    scene.panel.age = 0u32
+    true
+}
+
+// v10 enforces component stack limits and carries an optional canonical ejector patch after the cursor patch.
 // Validate both boundaries and the echoed open token before interning.
 priv fn receive_items(mut panel: Panel,mut buf: [u8]) -> bool needs { marrow.Ui } {
     let n = buf.len()
-    if n < 34u64 || n > 32828u64 || panel.token == 0u64 { return false }
+    if n < 34u64 || n > PANEL_MAX || panel.token == 0u64 { return false }
     if (buf[4] & 32u8) != 0u8 {
         if n != 66u64 || buf[4] > 34u8 || panel.icon_ack == 0u64 ||
             wire.get_u64_le(buf,58u64) != panel.icon_ack { return false }
@@ -552,12 +623,18 @@ priv fn receive_items(mut panel: Panel,mut buf: [u8]) -> bool needs { marrow.Ui 
     let header = if compact || n == 34u64 { 34u64 } else { 58u64 }
     if n < header || wire.get_u64_le(buf,header-8u64) != panel.token { return false }
     let end = n
+    let trailer = 2u64
     if cargo {
         let size = wire.get_u16_le(buf,n-2u64).to_u64()
-        if header != 58u64 || size <= 12u64 || size > 16384u64 || n < header+size+2u64 || buf[6] == 0u8 { return false }
-        end = n-size-2u64
+        if size == 65535u64 {
+            trailer = 6u64
+            size = wire.get_u32_le(buf,n-trailer).to_u64()
+            if size < 65535u64 { return false }
+        }
+        if header != 58u64 || size <= 12u64 || size > ICON_MAX || n < header+size+trailer || buf[6] == 0u8 { return false }
+        end = n-size-trailer
     }
-    if end > header+16384u64 || (end != header && (end <= header+12u64 || buf[header-17u64] != 5u8)) { return false }
+    if end > header+ICON_MAX || (end != header && (end <= header+12u64 || buf[header-17u64] != 5u8)) { return false }
     let ack = if header == 58u64 { icon_signature(buf) } else { 0u64 }
     buf[4] = buf[4] & 63u8
     let candidate = panel.clone()
@@ -571,7 +648,7 @@ priv fn receive_items(mut panel: Panel,mut buf: [u8]) -> bool needs { marrow.Ui 
         candidate.held_meta = held
     }
     if cargo {
-        let patch = buf[end..n-2u64]
+        let patch = buf[end..n-trailer]
         if buf[6] > patch_stack_limit(patch) { return false }
         let meta = marrow.Ui.component_intern_client(patch)
         if meta == 0u32 || meta == 4294967295u32 { return false }

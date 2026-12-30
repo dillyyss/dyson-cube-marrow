@@ -9,22 +9,28 @@ priv fn reset_rail(at: u64,m: Machine) -> bool needs { marrow.Save } {
     wire.put_u64_le(mut b,56u64,rail_key(at))
     save_rail(at,b)
 }
-priv fn read_rail(at: u64,m: Machine) -> Option<[u8; 16448]> needs { marrow.Save } {
-    let b: [u8; 16448] = [0u8; 16448]
-    let size = marrow.Save.load_blob(rail_key(at),mut b)
-    if size < 64i64 || size > 16448i64 || wire.get_u64_le(b,56u64) != rail_key(at) { return .None }
+priv fn read_rail(at: u64,m: Machine) -> Option<Vec<u8>> needs { marrow.Save } {
+    let store = Vec.filled<u8>(16448u64,0u8)
+    let size = marrow.Save.load_blob(rail_key(at),mut store.view_of_mut())
+    if size < 64i64 || size > RAIL_MAX.to_i64() { return .None }
+    if size.to_u64() > store.len() {
+        store = Vec.filled<u8>(size.to_u64(),0u8)
+        if marrow.Save.load_blob(rail_key(at),mut store.view_of_mut()) != size { return .None }
+    }
+    let b = store.view_of()
+    if wire.get_u64_le(b,56u64) != rail_key(at) { return .None }
     let n = rail_patch_len(b)
-    if size.to_u64() != 64u64+n { return .None }
+    if n > ICON_MAX || size.to_u64() != rail_offset(b)+n { return .None }
     if n != 0u64 {
         if b[40] == 0u8 || n <= 12u64 { return .None }
-        let patch = b[64u64..64u64+n]
+        let patch = b[rail_offset(b)..rail_offset(b)+n]
         if std.hash.xxh64(patch,0u64).to_u32() != wire.get_u32_le(b,44u64) || b[40] > patch_stack_limit(patch) { return .None }
     }
     let v: Machine = machine_at(b,0u64)
     if b[0] != 1u8 || v.dim != m.dim || v.x != m.x || v.y != m.y || v.z != m.z || v.hi != m.hi || v.lo != m.lo { return .None }
     if b[1] > 64u8 || b[2] > 30u8 || b[3] >= 120u8 || b[40] > 64u8 || b[41] > 4u8 || (b[40] == 0u8) != (b[41] == 0u8) { return .None }
     if wire.get_u32_le(b,20u64) > 2147483647u32 { return .None }
-    .Some(b)
+    .Some(move store)
 }
 priv fn rail_id(kind: u8) -> str {
     if kind == 1u8 { return "dysoncubeproject:beam" }
@@ -91,7 +97,8 @@ priv fn rail_step(mut b: [u8],s: Sphere,w: marrow.WorldInfo,sky: bool,day: bool,
     .Some(out)
 }
 priv fn run_rail(at: u64,m: Machine,c: Rules) needs { marrow.Save, marrow.WorldRead } {
-    let .Some(b) = read_rail(at,m) else { return }
+    let .Some(b_rail_buf) = read_rail(at,m) else { return }
+    let b = b_rail_buf.view_of_mut()
     if b[2] == 0u8 && b[40] == 0u8 && b[3] == 0u8 { return }
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return }
     let .Some(s) = load_sphere(m.hi,m.lo) else { return }
@@ -102,8 +109,8 @@ priv fn run_rail(at: u64,m: Machine,c: Rules) needs { marrow.Save, marrow.WorldR
     let completed: Option<Sphere> = rail_step(mut b,s,clock ?? w,sky,day,c)
     if completed is .Some(out) {
         let n = rail_patch_len(b)
-        if n > 16384u64 || b[40] > rail_space_limit(b) { return }
-        let _ = commit_pair(at,m,s,out,b[0u64..64u64+n])
+        if n > ICON_MAX || b[40] > rail_space_limit(b) { return }
+        let _ = commit_pair(at,m,s,out,b[0u64..rail_offset(b)+n])
     } else { let _ = save_rail(at,b) }
 }
 
@@ -142,11 +149,13 @@ test "filter, dry runs, warmup, cooldown and actual beam launch" {
 }
 
 priv fn recover_cargo(at: u64,m: Machine) -> bool needs { marrow.Core, marrow.Save, marrow.WorldWrite, marrow.WorldRead } {
-    let .Some(b) = read_rail(at,m) else { return false }
+    let .Some(b_rail_buf) = read_rail(at,m) else { return false }
+    let b = b_rail_buf.view_of_mut()
     if b[40] == 0u8 { return true }
     let .Some(meta) = rail_meta(b) else { return false }
     let stack = marrow.StackHandle { key:resource.key_from_bits(prim.id_hash_full(rail_id(b[41]))),amount:b[40].to_i64(),aux_val:meta.to_u64() }
-    let cleared = b.clone()
+    let cleared_buf = copy_record(b,0u64)
+    let cleared = cleared_buf.view_of_mut()
     cleared[40] = 0u8
     clear_rail_item(mut cleared)
     if !save_rail(at,cleared) { return false }
@@ -164,7 +173,8 @@ test "rejected drop retains cargo and successful retry clears it once" {
     marrow.sim_set_drop_container_refusal(sim,marrow.DROP_ERR_DENIED)
     provide { marrow.SimHost(sim) } {
         assert reset_rail(8u64,m)
-        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let b = b_rail_buf.view_of_mut()
         b[40] = 64u8
         b[41] = 4u8
         let meta = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{batch:4}")
@@ -173,10 +183,12 @@ test "rejected drop retains cargo and successful retry clears it once" {
         assert !recover_cargo(8u64,m)
         assert marrow.sim_container_drops_len(sim) == 0u64
         marrow.sim_set_drop_container_refusal(sim,marrow.DROP_OK)
-        let .Some(held) = read_rail(8u64,m) else { assert false; return }
+        let .Some(held_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let held = held_rail_buf.view_of_mut()
         assert held[40] == 64u8 && held[41] == 4u8 && matches_rail(held,meta)
         assert recover_cargo(8u64,m)
-        let .Some(done) = read_rail(8u64,m) else { assert false; return }
+        let .Some(done_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let done = done_rail_buf.view_of_mut()
         assert done[40] == 0u8 && done[41] == 0u8
         assert recover_cargo(8u64,m)
     }
@@ -201,7 +213,8 @@ test "failed sphere update restores launch cargo, charge, energy and timing" {
     let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:9u64,lo:10u64}
     provide { marrow.SimHost(sim) } {
         assert reset_rail(8u64,m)
-        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let b = b_rail_buf.view_of_mut()
         b[1] = 1u8
         b[3] = 119u8
         b[40] = 1u8
@@ -214,11 +227,13 @@ test "failed sphere update restores launch cargo, charge, energy and timing" {
         let .Some((saved,_)) = catalog_page(0u32) else { assert false; return }
         assert marrow.Save.save_blob(catalog_key(0u32),[1u8])
         run_rail(8u64,m,defaults())
-        let .Some(after) = read_rail(8u64,m) else { assert false; return }
+        let .Some(after_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let after = after_rail_buf.view_of_mut()
         for i in 0u64..16448u64 { assert after[i] == b[i] }
         assert marrow.Save.save_blob(catalog_key(0u32),saved)
         run_rail(8u64,m,defaults())
-        let .Some(done) = read_rail(8u64,m) else { assert false; return }
+        let .Some(done_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let done = done_rail_buf.view_of_mut()
         assert done[40] == 0u8 && rail_patch_len(done) == 0u64 && wire.get_u64_le(done,48u64) == 480u64
         let .Some(s) = load_sphere(m.hi,m.lo) else { assert false; return }
         assert s.beams == 1u32

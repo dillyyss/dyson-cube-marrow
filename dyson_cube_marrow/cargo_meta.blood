@@ -2,15 +2,36 @@ namespace dyson_cube_marrow
 
 // A 64-byte legacy record can be followed by one canonical patch. Store it
 // with the slot, never as an independently committed count or transient ID.
-priv fn rail_patch_len(b: [u8]) -> u64 { wire.get_u16_le(b,42u64).to_u64() }
+priv const ICON_MAX: u64 = 262144u64
+priv const RAIL_MAX: u64 = 262212u64
+priv const PANEL_MAX: u64 = 524352u64
+// Save the ordinary 16-bit length unchanged. An escape marks a 32-bit
+// length before the patch, retaining the complete checksum and identity.
+priv fn rail_offset(b: [u8]) -> u64 {
+    if wire.get_u16_le(b,42u64) == 65535u16 { 68u64 } else { 64u64 }
+}
+priv fn rail_patch_len(b: [u8]) -> u64 {
+    let n = wire.get_u16_le(b,42u64)
+    if n != 65535u16 { return n.to_u64() }
+    if b.len() < 68u64 { return ICON_MAX+1u64 }
+    let full = wire.get_u32_le(b,64u64).to_u64()
+    if full < 65535u64 { return ICON_MAX+1u64 }
+    full
+}
+priv fn copy_record(b: [u8],capacity: u64) -> Vec<u8> {
+    let buf = Vec.filled<u8>(std.num.max(b.len(),capacity),0u8)
+    let dst = buf.view_of_mut()
+    for i in 0u64..b.len() { dst[i] = b[i] }
+    move buf
+}
 priv fn clear_rail_item(mut b: [u8]) {
     for j in 40u64..48u64 { b[j] = 0u8 }
 }
 priv fn save_rail(at: u64,b: [u8]) -> bool needs { marrow.Save } {
     let n = rail_patch_len(b)
-    if n > 16384u64 || b.len() < 64u64+n || (b[40] == 0u8 && n != 0u64) { return false }
+    if n > ICON_MAX || b.len() < rail_offset(b)+n || (b[40] == 0u8 && n != 0u64) { return false }
     if b[40] > rail_space_limit(b) { return false }
-    marrow.Save.save_blob(rail_key(at),b[0u64..64u64+n])
+    marrow.Save.save_blob(rail_key(at),b[0u64..rail_offset(b)+n])
 }
 // Mc264StackSerializer.encodeVanillaValue writes this vanilla int through
 // NbtIo.writeAnyTag. The payload is TAG_Int followed by four big-endian bytes.
@@ -29,15 +50,15 @@ priv fn cargo_patch_supported(raw: [u8]) -> bool { patch_stack_limit(raw) != 0u8
 priv fn rail_item_max(b: [u8]) -> u8 {
     let n = rail_patch_len(b)
     if n == 0u64 { return 64u8 }
-    if n > 16384u64 || b.len() < 64u64+n { return 0u8 }
-    patch_stack_limit(b[64u64..64u64+n])
+    if n > ICON_MAX || b.len() < rail_offset(b)+n { return 0u8 }
+    patch_stack_limit(b[rail_offset(b)..rail_offset(b)+n])
 }
 priv fn rail_space_limit(b: [u8]) -> u8 { std.num.min(64u8,rail_item_max(b)) }
 priv fn rail_meta(b: [u8]) -> Option<u32> needs { marrow.WorldRead, marrow.WorldWrite } {
     let n = rail_patch_len(b)
     if n == 0u64 { return .Some(0u32) }
-    if n <= 12u64 || n > 16384u64 || b.len() < 64u64+n { return .None }
-    let patch = b[64u64..64u64+n]
+    if n <= 12u64 || n > ICON_MAX || b.len() < rail_offset(b)+n { return .None }
+    let patch = b[rail_offset(b)..rail_offset(b)+n]
     let meta = marrow.WorldWrite.component_merge(0u32,patch)
     if !checked_patch(meta,patch) { return .None }
     .Some(meta)
@@ -45,22 +66,29 @@ priv fn rail_meta(b: [u8]) -> Option<u32> needs { marrow.WorldRead, marrow.World
 priv fn matches_rail(b: [u8],meta: u32) -> bool needs { marrow.WorldRead } {
     let n = rail_patch_len(b)
     if n == 0u64 { return meta == 0u32 }
-    checked_patch(meta,b[64u64..64u64+n])
+    if n > ICON_MAX || rail_offset(b)+n > b.len() { return false }
+    checked_patch(meta,b[rail_offset(b)..rail_offset(b)+n])
 }
 priv fn set_rail_meta(mut b: [u8],meta: u32) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
     if meta == 0u32 {
         for i in 42u64..48u64 { b[i] = 0u8 }
         return true
     }
-    if b.len() < 16448u64 { return false }
-    let length = marrow.WorldRead.component_export(meta,mut b[64u64..16448u64])
-    if length <= 12i64 || length > 16384i64 { return false }
-    let raw = b[64u64..64u64+length.to_u64()]
+    let probe = [0u8;1]
+    let length = marrow.WorldRead.component_read(meta,0u64,mut probe)
+    if length <= 12i64 || length > ICON_MAX.to_i64() { return false }
+    let start = if length >= 65535i64 { 68u64 } else { 64u64 }
+    let end = start+length.to_u64()
+    if end > b.len() || !preview_supported(meta) || marrow.WorldRead.component_read(meta,0u64,mut b[start..end]) != length { return false }
+    let raw = b[start..end]
     if !checked_patch(meta,raw) || !cargo_patch_supported(raw) { return false }
     let restored = marrow.WorldWrite.component_merge(0u32,raw)
     if !checked_patch(restored,raw) { return false }
     let hash = std.hash.xxh64(raw,0u64).to_u32()
-    wire.put_u16_le(mut b,42u64,length.to_u16())
+    if start == 68u64 {
+        wire.put_u16_le(mut b,42u64,65535u16)
+        wire.put_u32_le(mut b,64u64,length.to_u32())
+    } else { wire.put_u16_le(mut b,42u64,length.to_u16()) }
     wire.put_u32_le(mut b,44u64,hash)
     true
 }
@@ -70,13 +98,14 @@ priv fn component_io(mut b: [u8],r: marrow.PortIoRequest,c: Rules) -> i64 needs 
     let plain = r.clone()
     plain.meta_id = 0u32
     if b[40] == 0u8 && r.meta_id != 0u32 {
-        let copy: [u8; 16448] = [0u8; 16448]
+        let temp = Vec.filled<u8>(b.len(),0u8)
+        let copy = temp.view_of_mut()
         if !set_rail_meta(mut copy,r.meta_id) { return 0i64 }
         plain.amount = std.num.min(plain.amount,rail_space_limit(copy).to_i64())
         let n = rail_io(mut b,plain,c)
         if n > 0i64 && !r.simulate {
             for i in 42u64..48u64 { b[i] = copy[i] }
-            for i in 64u64..(64u64+rail_patch_len(copy)) { b[i] = copy[i] }
+            for i in 64u64..(rail_offset(copy)+rail_patch_len(copy)) { b[i] = copy[i] }
         }
         return n
     }
@@ -116,17 +145,20 @@ test "component cargo quick move split deposit and pickup preserve distinct stac
         assert cursor_click(1u32,m,8u64,7u32,77u8,empty)
         let .Some(held) = held_read(1u64,2u64) else { assert false; return }
         assert held[24] == 5u8 && held_rail_kind(held) == 2u8
-        let .Some(split) = read_rail(8u64,m) else { assert false; return }
+        let .Some(split_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let split = split_rail_buf.view_of_mut()
         assert split[40] == 4u8 && matches_rail(split,meta)
         assert cursor_click(1u32,m,8u64,7u32,40u8,held)
         assert quick_move(1u32,8u64,m,3u8)
         let out = marrow.WorldRead.player_slot_get(1u32,8u16)
         assert out.amount == 9i64 && out.key.bits == hash && matches_rail(split,out.aux_val.to_u32())
         assert marrow.WorldRead.player_slot_get(1u32,1u16).amount == 9i64
-        let .Some(after) = read_rail(8u64,m) else { assert false; return }
+        let .Some(after_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let after = after_rail_buf.view_of_mut()
         assert after[40] == 0u8 && rail_patch_len(after) == 0u64
         assert hotbar_swap(1u32,m,8u64,0u8,8u8)
-        let .Some(swapped) = read_rail(8u64,m) else { assert false; return }
+        let .Some(swapped_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let swapped = swapped_rail_buf.view_of_mut()
         assert swapped[40] == 9u8 && matches_rail(swapped,meta)
         assert hotbar_swap(1u32,m,8u64,0u8,1u8)
         assert matches_rail(split,marrow.WorldRead.player_slot_get(1u32,1u16).aux_val.to_u32())
@@ -139,7 +171,8 @@ test "rail component bytes survive a fresh host and reject mismatched extraction
     let size = 0i64
     provide { marrow.SimHost(first) } {
         assert reset_rail(8u64,m)
-        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let b = b_rail_buf.view_of_mut()
         let r = marrow.port_io_request_empty()
         r.op = marrow.PORT_IO_OP_INSERT
         r.amount = 13i64
@@ -159,7 +192,8 @@ test "rail component bytes survive a fresh host and reject mismatched extraction
     provide { marrow.SimHost(sim) } {
         let other = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{tier:99}")
         assert marrow.Save.save_blob(rail_key(8u64),raw[0u64..size.to_u64()])
-        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let b = b_rail_buf.view_of_mut()
         let .Some(meta) = rail_meta(b) else { assert false; return }
         assert meta != other && meta != 0u32 && matches_rail(b,meta)
         let r = marrow.port_io_request_empty()
@@ -243,9 +277,10 @@ priv fn equivalent_meta(id: u64,other: u32) -> bool needs { marrow.WorldRead } {
     if id >= 4294967295u64 || other == 4294967295u32 { return false }
     if id == other.to_u64() { return true }
     if id == 0u64 || other == 0u32 { return false }
-    let raw: [u8;16384] = [0u8;16384]
+    let buf = Vec.filled<u8>(ICON_MAX,0u8)
+    let raw = buf.view_of_mut()
     let n = marrow.WorldRead.component_read(other,0u64,mut raw)
-    if n <= 12i64 || n > 16384i64 { return false }
+    if n <= 12i64 || n > ICON_MAX.to_i64() { return false }
     checked_patch(id.to_u32(),raw[0u64..n.to_u64()])
 }
 
@@ -265,14 +300,16 @@ test "canonical stack limits constrain simulated and committed automation and pe
             r.meta_id = marrow.WorldWrite.component_merge(0u32,bytes.view_of())
             assert r.meta_id != 0u32
             assert reset_rail(8u64,m)
-            let .Some(b) = read_rail(8u64,m) else { assert false; return }
+            let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
+            let b = b_rail_buf.view_of_mut()
             let limit = std.num.min(size,64u8)
             r.simulate = true
             assert component_io(mut b,r,defaults()) == limit.to_i64() && b[40] == 0u8
             r.simulate = false
             assert component_io(mut b,r,defaults()) == limit.to_i64() && b[40] == limit
             assert save_rail(8u64,b)
-            let .Some(after) = read_rail(8u64,m) else { assert false; return }
+            let .Some(after_rail_buf) = read_rail(8u64,m) else { assert false; return }
+            let after = after_rail_buf.view_of_mut()
             assert rail_item_max(after) == size && component_io(mut after,r,defaults()) == 0i64
             after[40] += 1u8
             assert !save_rail(8u64,after)
@@ -289,7 +326,8 @@ test "custom limit survives right split and merge through a menu cursor" {
     let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:1u64,lo:2u64}
     provide { marrow.SimHost(sim) } {
         assert reset_rail(8u64,m)
-        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let b = b_rail_buf.view_of_mut()
         let patch = component.ComponentPatch { entries:Vec.new<component.ComponentEntry>() }
         patch.entries.push(component.ComponentEntry.new("minecraft:max_stack_size",[3u8,0u8,0u8,0u8,16u8]))
         let bytes = component.encode_patch(patch)
@@ -302,7 +340,8 @@ test "custom limit survives right split and merge through a menu cursor" {
         let .Some(held) = held_read(1u64,2u64) else { assert false; return }
         assert held[24] == 8u8 && held_max(held) == 16u8
         assert cursor_click(1u32,m,8u64,7u32,40u8,held)
-        let .Some(restored) = read_rail(8u64,m) else { assert false; return }
+        let .Some(restored_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let restored = restored_rail_buf.view_of_mut()
         assert restored[40] == 15u8 && matches_rail(restored,meta)
         assert rail_view(restored,marrow.PORT_DOMAIN_ITEM).capacity == 16i64
     }
@@ -336,7 +375,8 @@ test "creative pick requires creative mode and an empty cursor and preserves the
     marrow.sim_set_player_vitals(sim,1u32,.Some(v))
     provide { marrow.SimHost(sim) } {
         assert reset_rail(8u64,m)
-        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let b = b_rail_buf.view_of_mut()
         let patch = component.ComponentPatch { entries:Vec.new<component.ComponentEntry>() }
         patch.entries.push(component.ComponentEntry.new("minecraft:max_stack_size",[3u8,0u8,0u8,0u8,16u8]))
         let bytes = component.encode_patch(patch)
@@ -354,7 +394,8 @@ test "creative pick requires creative mode and an empty cursor and preserves the
         let .Some(held) = held_read(1u64,2u64) else { assert false; return }
         assert held[24] == 16u8 && held_max(held) == 16u8 && held_rail_kind(held) == 2u8
         assert !cursor_click(1u32,m,8u64,7u32,163u8,held)
-        let .Some(original) = read_rail(8u64,m) else { assert false; return }
+        let .Some(original_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let original = original_rail_buf.view_of_mut()
         assert original[40] == 3u8 && matches_rail(original,meta)
     }
 }
@@ -370,11 +411,13 @@ test "large canonical cargo and cursor patches survive storage without truncatio
         let meta = marrow.WorldWrite.component_merge(0u32,bytes.view_of())
         assert meta != 0u32 && meta != 4294967295u32
         assert reset_rail(8u64,m)
-        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let b = b_rail_buf.view_of_mut()
         b[40] = 4u8
         b[41] = 2u8
         assert set_rail_meta(mut b,meta) && rail_patch_len(b) > 12000u64 && save_rail(8u64,b)
-        let .Some(r) = read_rail(8u64,m) else { assert false; return }
+        let .Some(r_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let r = r_rail_buf.view_of_mut()
         assert matches_rail(r,meta)
         let .Some(h) = held_read(1u64,2u64) else { assert false; return }
         h[24] = 1u8
@@ -405,7 +448,128 @@ test "large canonical cargo and cursor patches survive storage without truncatio
         panel.token = 7u64
         assert receive_items(mut panel,mut packet[0u64..end+2u64])
         assert panel.cargo_meta != 0u32 && panel.held_meta != 0u32 && panel.icon_ack != 0u64
-        let over = Vec.filled<u8>(16385u64,23u8)
+        let over = Vec.filled<u8>(ICON_MAX+1u64,23u8)
         assert !checked_patch(meta,over.view_of())
+    }
+}
+
+test "extended rail records and paged cursor plus cargo survive reorder, corruption and retry" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        let patch = component.ComponentPatch { entries:Vec.new<component.ComponentEntry>() }
+        let payload = Vec.filled<u8>(82000u64,23u8)
+        patch.entries.push(component.ComponentEntry.new("dysoncubeproject:test_payload",payload.view_of()))
+        let bytes = component.encode_patch(patch)
+        let meta = marrow.WorldWrite.component_merge(0u32,bytes.view_of())
+        assert meta != 0u32 && meta != 4294967295u32
+        assert reset_rail(8u64,m)
+        let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let extended = copy_record(b_rail_buf.view_of(),RAIL_MAX)
+        let b = extended.view_of_mut()
+        b[40] = 4u8
+        b[41] = 2u8
+        assert set_rail_meta(mut b,meta) && rail_patch_len(b) > 82000u64 && save_rail(8u64,b)
+        let .Some(r_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let r = r_rail_buf.view_of_mut()
+        assert matches_rail(r,meta)
+        let .Some(h) = held_read(1u64,2u64) else { assert false; return }
+        h[24] = 1u8
+        h[25] = 5u8
+        h[26] = 64u8
+        h[27] = 1u8
+        wire.put_u64_le(mut h,32u64,prim.id_hash_full(rail_id(2u8)))
+        assert stage_patch(h,meta)
+        let .Some(back) = restore_meta(h) else { assert false; return }
+        assert matches_rail(r,back)
+        let packet_buf = Vec.filled<u8>(PANEL_MAX,0u8)
+        let packet = packet_buf.view_of_mut()
+        packet[0] = 1u8
+        packet[4] = 65u8
+        packet[6] = 4u8
+        packet[7] = 2u8
+        packet[12] = 1u8
+        packet[28] = 1u8
+        packet[40] = 1u8
+        packet[41] = 5u8
+        wire.put_u64_le(mut packet,42u64,held_hash(h))
+        packet[50] = 7u8
+        let n = read_patch(h,mut packet[58u64..58u64+ICON_MAX])
+        assert n > 82000u64 && n == rail_patch_len(r)
+        for j in 0u64..n { packet[58u64+n+j] = r[rail_offset(r)+j] }
+        let end = 58u64+2u64*n
+        wire.put_u32_le(mut packet,end,n.to_u32())
+        wire.put_u16_le(mut packet,end+4u64,65535u16)
+        let raw = packet[0u64..end+6u64]
+        let sig = icon_signature(raw)
+        let scene = new_scene()
+        scene.panel.token = 7u64
+        let frame = [0u8;32828]
+        let used = icon_page(raw,sig,PAGE_DATA,mut frame)
+        assert !accept_frame(mut scene,mut frame[0u64..used])
+        used = icon_page(raw,0u64,0u64,mut frame)
+        frame[50] = 8u8
+        assert !accept_frame(mut scene,mut frame[0u64..used])
+        frame[50] = 7u8
+        assert accept_frame(mut scene,mut frame[0u64..used])
+        assert !accept_frame(mut scene,mut frame[0u64..used])
+        assert scene.panel.icon_ack == 0u64 && scene.pages.next == PAGE_DATA
+        for pass in 0u64..2u64 {
+            for j in 0u64..18u64 {
+                used = icon_page(raw,scene.pages.signature,scene.pages.next,mut frame)
+                let final_page = used < PAGE_DATA+74u64
+                if pass == 0u64 && final_page { frame[74] = frame[74]^1u8 }
+                let ok = accept_frame(mut scene,mut frame[0u64..used])
+                if final_page {
+                    assert ok == (pass == 1u64)
+                    break
+                }
+                assert ok
+            }
+            assert scene.pages.next == 0u64
+            if pass == 0u64 { assert scene.panel.icon_ack == 0u64 && scene.panel.held_meta == 0u32 }
+        }
+        assert scene.panel.icon_ack == sig && scene.panel.held_meta != 0u32 && scene.panel.cargo_meta != 0u32
+        assert machine_digest(rail_key(8u64)).is_some()
+        wire.put_u32_le(mut b,64u64,4u32)
+        assert !save_rail(8u64,b)
+        assert read_rail(8u64,m).is_some()
+    }
+}
+
+test "the client patch ceiling roundtrips and one excess byte preserves existing cargo" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let .Some(base) = read_rail(8u64,m) else { assert false; return }
+        let extended = copy_record(base.view_of(),RAIL_MAX)
+        let b = extended.view_of_mut()
+        b[40] = 4u8
+        b[41] = 2u8
+        let key = "dysoncubeproject:test_payload"
+        let original = 0u32
+        for extra in 0u64..2u64 {
+            let patch = component.ComponentPatch { entries:Vec.new<component.ComponentEntry>() }
+            let payload = Vec.filled<u8>(ICON_MAX+extra-28u64-key.len(),23u8)
+            patch.entries.push(component.ComponentEntry.new(key,payload.view_of()))
+            let bytes = component.encode_patch(patch)
+            assert bytes.len() == ICON_MAX+extra
+            let meta = marrow.WorldWrite.component_merge(0u32,bytes.view_of())
+            assert meta != 0u32 && meta != marrow.META_ID_INVALID
+            if extra == 0u64 {
+                original = meta
+                assert set_rail_meta(mut b,meta) && save_rail(8u64,b)
+            } else {
+                assert !set_rail_meta(mut b,meta)
+                assert matches_rail(b,original)
+            }
+        }
+        let .Some(saved) = read_rail(8u64,m) else { assert false; return }
+        assert rail_patch_len(saved.view_of()) == ICON_MAX && matches_rail(saved.view_of(),original)
+        wire.put_u32_le(mut b,64u64,4294967295u32)
+        assert !matches_rail(b,original)
     }
 }

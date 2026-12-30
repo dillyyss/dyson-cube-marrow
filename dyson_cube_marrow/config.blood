@@ -44,11 +44,11 @@ pub fn on_world_load() -> bool needs { marrow.Core, marrow.Save, marrow.Files } 
             let m = machine_at(data,at)
             // The ejector saves ramp and bar progress but cooldown is transient.
             if !m.receiver && data[at+2u64] == 0u8 {
-                if read_rail(at,m) is .Some(saved) {
+                if read_rail(at,m) is .Some(saved_buf) {
+                    let saved = saved_buf.view_of_mut()
                     if saved[2] != 0u8 {
-                        let rail = saved.clone()
-                        rail[2] = 0u8
-                        if !save_rail(at,rail) { return false }
+                        saved[2] = 0u8
+                        if !save_rail(at,saved) { return false }
                     }
                 }
             }

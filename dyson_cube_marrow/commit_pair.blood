@@ -6,10 +6,15 @@ namespace dyson_cube_marrow
 // After it, install the absolute sphere values once, never an additive delta.
 priv const PAIR_KEY: u64 = 0x4443505041495201u64
 priv fn machine_digest(key: u64) -> Option<u64> needs { marrow.Save } {
-    let buf: [u8;16448] = [0u8;16448]
-    let n = marrow.Save.load_blob(key,mut buf)
+    let raw = Vec.filled<u8>(16448u64,0u8)
+    let n = marrow.Save.load_blob(key,mut raw.view_of_mut())
+    if n > 16448i64 && n <= RAIL_MAX.to_i64() {
+        raw = Vec.filled<u8>(n.to_u64(),0u8)
+        if marrow.Save.load_blob(key,mut raw.view_of_mut()) != n { return .None }
+    }
+    let buf = raw.view_of()
     if n == -1i64 { return .Some(0u64) }
-    if n < 48i64 || n > 16448i64 { return .None }
+    if n < 48i64 || n > RAIL_MAX.to_i64() { return .None }
     .Some(std.hash.xxh64(buf[0u64..n.to_u64()],key))
 }
 priv fn put_totals(mut b: [u8],i: u64,s: Sphere) {
@@ -44,7 +49,7 @@ priv fn recover_pair() -> bool needs { marrow.Save } {
     marrow.Save.save_blob(record_key(hi,lo,1u32),record) && clear_pair()
 }
 priv fn stage_pair(at: u64,m: Machine,prior: Sphere,next: Sphere,bytes: [u8]) -> bool needs { marrow.Save } {
-    if !recover_pair() || bytes.len() < 48u64 || bytes.len() > 16448u64 { return false }
+    if !recover_pair() || bytes.len() < 48u64 || bytes.len() > RAIL_MAX { return false }
     let key = if m.receiver { receiver_key(at) } else { rail_key(at) }
     let offset = if m.receiver { 40u64 } else { 56u64 }
     if bytes.len() < offset+8u64 || wire.get_u64_le(bytes,offset) != key ||
@@ -113,7 +118,8 @@ test "ejector recovery after reload applies a consumed batch exactly once" {
     let index: [u8;1552] = [0u8;1552]
     provide { marrow.SimHost(first) } {
         assert reset_rail(8u64,m)
-        let .Some(b) = read_rail(8u64,m) else { assert false; return }
+        let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let b = b_rail_buf.view_of_mut()
         b[40] = 1u8
         b[41] = 1u8
         assert save_rail(8u64,b)
@@ -135,7 +141,8 @@ test "ejector recovery after reload applies a consumed batch exactly once" {
         assert marrow.Save.save_blob(PAIR_KEY,intent)
         let .Some(s) = load_sphere(m.hi,m.lo) else { assert false; return }
         assert s.beams == 1u32 && recover_pair()
-        let .Some(r) = read_rail(8u64,m) else { assert false; return }
+        let .Some(r_rail_buf) = read_rail(8u64,m) else { assert false; return }
+        let r = r_rail_buf.view_of_mut()
         assert r[40] == 0u8 && r[2] == 29u8
     }
 }
