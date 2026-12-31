@@ -519,3 +519,33 @@ test "sphere generation is independent of child registration" {
         assert s.stored == 100u32 && s.consumed == 0u32
     }
 }
+
+test "accepted controller enqueue is fenced across failed acknowledgement saves" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d { x: 4.0f64,y: 60.0f64,z: 4.0f64 })
+    marrow.sim_register_block_state(sim,66u32,"dysoncubeproject:ray_receiver_controller",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    marrow.sim_register_block_state(sim,67u32,"dysoncubeproject:multiblock_structure",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    provide { marrow.SimHost(sim) } {
+        let m = Machine { dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:42u64,lo:55u64 }
+        let .Some(dir) = directory_read(false) else { assert false; return }
+        let d = dir.view_of_mut()
+        encode_machine(mut d,8u64,m)
+        d[9] = 1u8
+        assert marrow.Save.save_blob(DIRECTORY,d)
+        assert delivery(8u64,m,0u8,LOOT_BUSY,66u32)
+        assert marrow.WorldWrite.drop_block_loot(m.dim,m.x,m.y,m.z,66u32,0u32,marrow.TOOL_SLOT_NONE,0u64,0u32,0u32)
+        marrow.sim_set_faults(sim,marrow.SimFaultConfig.fail_next(marrow.SIM_FAULT_SAVE_BLOB,2u16))
+        assert !finish_loot(8u64,m,66u32,true)
+        assert !marrow.SimFaultConfig.is_active(marrow.sim_faults(sim))
+    }
+    provide { marrow.SimHost(sim) } {
+        assert on_server_tick() == 0u64
+        let .Some(saved) = directory_read(false) else { assert false; return }
+        assert saved.view_of()[11] == LOOT_BUSY
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        assert st.block_ops.loot_drops.len() == 1u64
+    })
+}
