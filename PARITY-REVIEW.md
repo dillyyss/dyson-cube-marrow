@@ -4,7 +4,29 @@ Reviewed local e5935a6 against [Dyson Cube Project 1.0.5, 13c01e0](https://githu
 
 **Parity remains open.** The earlier numerical estimate missed independent draw calls and UI differences. This review checks specific behavior across the [36-class inventory](SOURCE-AUDIT.md). It is not a proof of every path through NeoForge, Titanium or Marrow. The sun overlay, absent upstream texture and integrations requiring other mods remain outside the requested scope.
 
-## Findings in priority order
+## Local follow-up on Marrow 0.3.28 and Blood 0.0.28
+
+Unreleased work after 2296a7f. The numbered findings below describe the earlier review. Use this section for current status. The reference checkout was clean at 13c01e04e324ad08d430a280e045f1399b499e6b.
+
+### Recovery and compatibility
+
+* b8fc080 and 22cdbf1 persist delivery state before removal or cargo emission. Directory byte 3 is idle (0), refused controller loot awaiting retry (1), controller outcome uncertain (2) or cargo outcome uncertain (3). Controller loot retains the original state ID at offset 20 after receiver migration. A mismatched state ID stops retry. Direct controller breaks remain host-owned. A successful enqueue ends retries even when BLOCK_DROPS is false. Mc264BlockOps.handleDropBlockLoot checks the loaded level, position and game rule separately from enqueue.
+* The rail record keeps the complete component patch until full acceptance. A rejected drop needs no cargo restoration. One failed acknowledgement save retries the identical write. If both saves fail, the busy marker blocks replay and world load warns with the directory offset. Preserve the save for inspection. Do not downgrade a world with pending records. Neither a queued loot roll nor the separate Save and WorldWrite calls establish crash atomicity. No request to reopen #4003.
+* SimHost tests inject controller refusal at the boolean result boundary, reload the directory, exercise disabled drops and check direct replacement. Cargo tests use actual simulated container refusal, a fault on the following save and component-bearing stacks. Both accepted paths have tests for failed acknowledgement writes and no repeat submission. No live host failure was induced.
+
+### Rendering, controls and timing
+
+* 1cf1c75 follows ClientSetup.bakeModel and EMRailEjectorRender.java 190-240. The bake call has no explicit missing-texture null branch. The model and its missing cannon texture remain outside the package. The independent shader geometry uses two crossed quads at gun-local (1.25 + 1000 * age / 28, -0.1, 0), half-size 0.18 and intensity 1.2 on ticks 1 through 27. SimHost verifies draw submissions and midpoint geometry. The upstream runtime bake result, shader buffering, depth and visibility still need visual comparison. The sun overlay remains excluded.
+* Subscribe uses 16 by 16 and Unsubscribe uses 14 by 14 with inclusive Titanium edges. Tests cover both lower and right edges. The original UTF-8 localized number fixtures and section signs are intact.
+* b07311a updates machines before viewer responses, milestones and generation, matching the LevelTickEvent.Post sequence for one ordinary overworld. Generation no longer depends on child registration. Tests check an empty sphere on the first pass, consumption on the next and post-pass refill. The port still runs once per server tick. WorldRead.dimension_name gives a level ID and dimension_flags gives loaded, ceiling and skylight bits. Neither identifies the registered dimension type for extra overworld-type levels.
+* WorldRead.should_tick_blocks_at (services_v2.blood 6241-6250) gates both machine work and tracking by controller chunk. Loaded non-ticking chunks keep their ports. Tests pause charge and receiver accumulation. WorldRead.is_loaded (5512) also returns false for mirror eviction. The ticking predicate also returns false outside simulation distance. Neither proves controller destruction and recreation, so cooldown still resets on world load only.
+* The mapped 1.21.1 Level.R and Level.S bytecode makes both day and night false in fixed-time dimensions. The receiver needs day, the rail needs absence of night. WorldRead.dimension_is_day (6219) cannot distinguish fixed time from night. A solar angle alone cannot supply this distinction. WorldRead.sees_sky (5527) treats non-air above the probe as obstruction. Keep top-of-structure probes until transparency through children and glass is established. No guessed dimension IDs or fixed-time heuristics.
+
+### Verification still needed
+
+The local audit, Build-Local.ps1 and a separate pack, extract, fuse --no-export-content and inspect run cover source, SimHost and binary integrity only. Dylan should compare roof and glass transitions, fixed time, two overworld-type levels, actual controller unload versus neighbor unload, tagged cargo drops and direct breaks, subscription edges, moving glow, receiver rim and lens from above and below, reload, sound and lagged multiplayer. No game interaction, install, release or registry submission.
+
+## Original findings at e5935a6
 
 1. **Controller drop can be lost on refusal.** In MultiblockStructureBlock.java:96–99 a broken child calls destroyBlock with drops. In lifecycle.blood:189–205 the port replaces the controller with air, discards the boolean from drop_block_loot, then can clear the machine record. Marrow services_v2.blood:9134–9140 describes a queued loot roll. If enqueue fails, the port has no pending controller drop to retry. This is a source-level failure path, not evidence that a normal break always loses an item. Test refusal and reload, accepted-once delivery, disabled block drops and direct controller breaking separately. Preserve the original state ID and avoid replaying an accepted request.
 2. **Separate cargo recovery risk.** rail.blood:159–173 saves an empty slot before dropping the stack. On zero acceptance it tries to restore the original record but discards the restore result. A simultaneous restore failure can leave the slot empty, and a later attempt sees no cargo. Test both failures together with a component-bearing stack. The machine/sphere journal in commit_pair.blood does not span this external drop. Neither this nor the previous finding requires a hard crash.
@@ -35,4 +57,4 @@ Run `python Audit-Upstream.py` from the checkout with the pinned, clean referenc
 - Seven unchanged block model JSON files match as parsed data. The two controller wrappers and pending projectile are separate. All 20 source shape boxes match before per-cell clipping.
 - Seven settings have the same names and default values. The four fragment main bodies match after ignoring whitespace and line comments. All eight compiled shader files have valid SPIR-V magic and fit the loader limit. These comparisons do not evaluate vertex transforms, helpers, uniforms, blending or draw scheduling.
 
-The script reports the projectile packaging and button differences without treating known gaps as successful parity tests. No live game or public release was part of this audit.
+The script reports projectile packaging and checks the two button sizes in source. No live game or public release was part of this audit.

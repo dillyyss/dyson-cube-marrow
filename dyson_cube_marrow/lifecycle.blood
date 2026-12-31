@@ -253,15 +253,17 @@ priv fn tick_machines(c: Rules) -> u64 needs { marrow.Core, marrow.Net, marrow.W
         }
 
         if m.receiver { let _: bool = machine_port(m,marrow.PORT_DOMAIN_ENERGY,c.receiver_buffer.to_i64(),false) }
-        if m.receiver { let _ = receiver_tick(data,at,m,c) }
         if !m.receiver {
             let _: bool = machine_port(m,marrow.PORT_DOMAIN_ITEM,64i64,false)
             let _: bool = machine_port(m,marrow.PORT_DOMAIN_ENERGY,c.ejector_buffer.to_i64(),false)
             let _: bool = machine_port(m,marrow.PORT_DOMAIN_ENERGY,c.ejector_buffer.to_i64(),true)
-            run_rail(at,m,c)
         }
-        track_machine(i,at,m)
         live += 1u64
+        // FULL chunks can remain visible outside simulation distance. Keep
+        // capabilities bound but do not advance block entity work or pose.
+        if !marrow.WorldRead.should_tick_blocks_at(m.dim,m.x >> 4i32,m.z >> 4i32) { continue }
+        if m.receiver { let _ = receiver_tick(data,at,m,c) } else { run_rail(at,m,c) }
+        track_machine(i,at,m)
     }
 
     if changed {
@@ -490,6 +492,7 @@ test "post-tick generation funds the next machine pass and resets consumption" {
     let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d { x: 4.0f64,y: 60.0f64,z: 4.0f64 })
     marrow.sim_register_block_state(sim,66u32,"dysoncubeproject:ray_receiver_controller",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
     marrow.sim_register_block_state(sim,67u32,"dysoncubeproject:multiblock_structure",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    marrow.sim_set_chunk_block_ticking(sim,0i32,0i32,0i32,true)
     marrow.sim_set_world_info(sim,0i32,marrow.world_info_empty())
     marrow.sim_set_dimension_is_day(sim,0i32,.Some(true))
     provide { marrow.SimHost(sim) } {
@@ -506,6 +509,9 @@ test "post-tick generation funds the next machine pass and resets consumption" {
         assert balance(dir.view_of(),8u64) == .Some(100u32)
         let .Some(second) = load_sphere(m.hi,m.lo) else { assert false; return }
         assert second.stored == 100u32 && second.consumed == 0u32
+        marrow.sim_set_chunk_block_ticking(sim,0i32,0i32,0i32,false)
+        assert on_server_tick() == 1u64
+        assert balance(dir.view_of(),8u64) == .Some(100u32)
     }
 }
 

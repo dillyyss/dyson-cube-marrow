@@ -77,6 +77,7 @@ test "server port request, saved progress, roof interruption and controller remo
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
     defer { marrow.sim_close(move sim) }
     marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    marrow.sim_set_chunk_block_ticking(sim,0i32,0i32,0i32,true)
     let w: marrow.WorldInfo = marrow.world_info_empty()
     w.day_time = 3000i64
     marrow.sim_set_world_info(sim,0i32,w)
@@ -143,6 +144,11 @@ test "server port request, saved progress, roof interruption and controller remo
         let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
         let b = b_rail_buf.view_of_mut()
         assert b[3] == 1u8 && b[40] == 2u8
+        marrow.sim_set_chunk_block_ticking(sim,0i32,0i32,0i32,false)
+        assert on_server_tick() == 1u64
+        let .Some(paused) = read_rail(8u64,m) else { assert false; return }
+        assert paused.view_of()[3] == 1u8
+        marrow.sim_set_chunk_block_ticking(sim,0i32,0i32,0i32,true)
         marrow.WorldWrite.set_block(0i32,4i32,63i32,4i32,9u32)
         assert on_server_tick() == 1u64
         let .Some(stopped_rail_buf) = read_rail(8u64,m) else { assert false; return }
