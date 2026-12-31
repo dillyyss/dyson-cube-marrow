@@ -166,11 +166,15 @@ priv fn recover_cargo(at: u64,m: Machine) -> bool needs { marrow.Core, marrow.Sa
     let cleared = cleared_buf.view_of_mut()
     cleared[40] = 0u8
     clear_rail_item(mut cleared)
-    if !save_rail(at,cleared) { return false }
+    // Keep the original component bytes durable until acceptance.
+    if !delivery(at,m,0u8,CARGO_BUSY,0u32) { return false }
     let result = marrow.WorldWrite.drop_container_stack(m.dim,m.x,m.y,m.z,stack)
-    if result.accepted == stack.amount { return true }
-    if result.accepted == 0i64 { let _ = save_rail(at,b) }
-    false
+    if result.accepted == 0i64 {
+        let _ = delivery(at,m,CARGO_BUSY,0u8,0u32)
+        return false
+    }
+    if result.accepted != stack.amount || !save_rail(at,cleared) { return false }
+    delivery(at,m,CARGO_BUSY,0u8,0u32)
 }
 
 test "rejected drop retains cargo and successful retry clears it once" {
@@ -180,6 +184,9 @@ test "rejected drop retains cargo and successful retry clears it once" {
     marrow.sim_set_dimension_flags(sim,0i32,marrow.DIM_FLAG_LOADED)
     marrow.sim_set_drop_container_refusal(sim,marrow.DROP_ERR_DENIED)
     provide { marrow.SimHost(sim) } {
+        let .Some(dir) = directory_read(false) else { assert false; return }
+        encode_machine(mut dir.view_of_mut(),8u64,m)
+        assert marrow.Save.save_blob(DIRECTORY,dir.view_of())
         assert reset_rail(8u64,m)
         let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
         let b = b_rail_buf.view_of_mut()
@@ -188,7 +195,9 @@ test "rejected drop retains cargo and successful retry clears it once" {
         let meta = marrow.WorldWrite.component_intern_snbt(0u32,marrow.SNBT_ITEM_CUSTOM_DATA,"{batch:4}")
         assert set_rail_meta(mut b,meta)
         assert save_rail(8u64,b)
+        marrow.sim_set_faults(sim,marrow.SimFaultConfig.fail_after(marrow.SIM_FAULT_SAVE_BLOB,1u16,1u16))
         assert !recover_cargo(8u64,m)
+        assert !marrow.SimFaultConfig.is_active(marrow.sim_faults(sim))
         assert marrow.sim_container_drops_len(sim) == 0u64
         marrow.sim_set_drop_container_refusal(sim,marrow.DROP_OK)
         let .Some(held_rail_buf) = read_rail(8u64,m) else { assert false; return }

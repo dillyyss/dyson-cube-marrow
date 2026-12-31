@@ -217,6 +217,9 @@ test "rail component bytes survive a fresh host and reject mismatched extraction
         r.simulate = false
         assert component_io(mut b,r,defaults()) == 13i64 && rail_patch_len(b) == 0u64
         marrow.sim_set_dimension_flags(sim,m.dim,marrow.DIM_FLAG_LOADED)
+        let .Some(dir) = directory_read(false) else { assert false; return }
+        encode_machine(mut dir.view_of_mut(),8u64,m)
+        assert marrow.Save.save_blob(DIRECTORY,dir.view_of())
         assert recover_cargo(8u64,m)
         let dropped = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
             st.block_policy.container_drops[0].stack.aux_val

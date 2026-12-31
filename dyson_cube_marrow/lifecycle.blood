@@ -55,6 +55,7 @@ priv fn machine_at(data: [u8],at: u64) -> Machine {
 priv fn encode_machine(mut data: [u8],at: u64,m: Machine) {
     wire.put_u32_le(mut data,at+20u64,0u32)
     data[at+2u64] = 0u8
+    data[at+3u64] = 0u8
     data[at] = if m.receiver { 2u8 } else { 1u8 }
     wire.put_i32_le(mut data,at+4u64,m.dim)
     wire.put_i32_le(mut data,at+8u64,m.x)
@@ -159,6 +160,32 @@ pub fn on_block_break_committed(ev: marrow.BlockBreakCommittedEvent) -> bool nee
     false
 }
 
+// Directory byte 3 stores the delivery phase. A failed acknowledgement
+// leaves an uncertain delivery fenced off, never an automatic second drop.
+// Read the latest directory after world writes to preserve other callbacks.
+priv const LOOT_READY: u8 = 1u8
+priv const LOOT_BUSY: u8 = 2u8
+priv const CARGO_BUSY: u8 = 3u8
+priv fn delivery(at: u64,m: Machine,from: u8,to: u8,sid: u32) -> bool needs { marrow.Save } {
+    let .Some(buf) = directory_read(false) else { return false }
+    let d = buf.view_of_mut()
+    if at+40u64 > d.len() || d[at] == 0u8 || d[at+3u64] != from { return false }
+    let v = machine_at(d,at)
+    if v.dim != m.dim || v.x != m.x || v.y != m.y || v.z != m.z || v.receiver != m.receiver || v.hi != m.hi || v.lo != m.lo { return false }
+    if from == 0u8 && to == LOOT_BUSY {
+        if d[at+2u64] == 2u8 || (m.receiver && d[at+1u64] == 0u8) { return false }
+        wire.put_u32_le(mut d,at+20u64,sid)
+    }
+    d[at+3u64] = to
+    d[at+2u64] = if to == 0u8 && from == LOOT_BUSY && sid == 0u32 { 1u8 } else { 2u8 }
+    // Retry only the identical save, never the external action.
+    marrow.Save.save_blob(DIRECTORY,d) || marrow.Save.save_blob(DIRECTORY,d)
+}
+priv fn finish_loot(at: u64,m: Machine,sid: u32,accepted: bool) -> bool needs { marrow.Save } {
+    let next = if accepted { 0u8 } else { LOOT_READY }
+    delivery(at,m,LOOT_BUSY,next,sid) && accepted
+}
+
 // Reconcile only after the host has committed a controller removal. A vetoed
 // break leaves the original controller intact and must leave its children too.
 pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
@@ -186,11 +213,24 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
         let .Some((state,intact)) = inspect_machine(m,child) else { continue }
         if expected == 0u32 || expected == marrow.BLOCK_UNLOADED { continue }
         let removed = data[at+2u64]
-        if state == expected && removed != 2u8 && (!intact || removed == 1u8) {
+        let phase = data[at+3u64]
+        if phase == LOOT_READY {
+            let sid = wire.get_u32_le(data,at+20u64)
+            if sid != expected || !delivery(at,m,LOOT_READY,LOOT_BUSY,sid) { continue }
+            let accepted = marrow.WorldWrite.drop_block_loot(m.dim,m.x,m.y,m.z,sid,0u32,marrow.TOOL_SLOT_NONE,0u64,0u32,0u32)
+            if !finish_loot(at,m,sid,accepted) { continue }
+        } else if phase != 0u8 {
+            continue
+        } else if state == expected && removed != 2u8 && (!intact || removed == 1u8) {
+            if !delivery(at,m,0u8,LOOT_BUSY,state) { continue }
             let origin: [i32; 3] = [m.x,m.y,m.z]
             let air: [u32; 1] = [0u32; 1]
-            if marrow.WorldWrite.set_blocks(m.dim,origin,air) != 1u32 { continue }
-            let _: bool = marrow.WorldWrite.drop_block_loot(m.dim,m.x,m.y,m.z,expected,0u32,marrow.TOOL_SLOT_NONE,0u64,0u32,0u32)
+            if marrow.WorldWrite.set_blocks(m.dim,origin,air) != 1u32 {
+                let _ = delivery(at,m,LOOT_BUSY,0u8,0u32)
+                continue
+            }
+            let accepted = marrow.WorldWrite.drop_block_loot(m.dim,m.x,m.y,m.z,state,0u32,marrow.TOOL_SLOT_NONE,0u64,0u32,0u32)
+            if !finish_loot(at,m,state,accepted) { continue }
         }
         if state != expected || !intact || removed != 0u8 {
             if marrow.state_claim_server<Scene>(|| new_scene()) is .Some(lease) {
@@ -366,6 +406,9 @@ test "committed removal survives replacement and never deletes the new controlle
         encode_machine(mut b,8u64,m)
         assert b[10] == 0u8
     }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        assert st.block_ops.loot_drops.len() == 0u64
+    })
 }
 
 test "129th controller preserves alpha slots and balances and reloads independently" {
@@ -401,4 +444,35 @@ test "129th controller preserves alpha slots and balances and reloads independen
         assert marrow.Save.save_blob(DIRECTORY,data[0u64..5128u64])
         assert directory_read(false) is .None
     }
+}
+
+test "controller refusal survives directory reload and disabled drops accept once" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d { x: 4.0f64,y: 60.0f64,z: 4.0f64 })
+    marrow.sim_register_block_state(sim,66u32,"dysoncubeproject:ray_receiver_controller",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    marrow.sim_register_block_state(sim,67u32,"dysoncubeproject:multiblock_structure",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    marrow.sim_set_block_drops_rule(sim,false)
+    provide { marrow.SimHost(sim) } {
+        let m = Machine { dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:42u64,lo:55u64 }
+        let .Some(dir) = directory_read(false) else { assert false; return }
+        let d = dir.view_of_mut()
+        encode_machine(mut d,8u64,m)
+        d[9] = 1u8
+        assert marrow.Save.save_blob(DIRECTORY,d)
+        assert delivery(8u64,m,0u8,LOOT_BUSY,66u32)
+        assert !finish_loot(8u64,m,66u32,false)
+    }
+    provide { marrow.SimHost(sim) } {
+        let .Some(saved) = directory_read(false) else { assert false; return }
+        assert saved.view_of()[11] == LOOT_READY && wire.get_u32_le(saved.view_of(),28u64) == 66u32
+        assert on_server_tick() == 0u64
+        assert on_server_tick() == 0u64
+        let .Some(done) = directory_read(false) else { assert false; return }
+        assert done.view_of()[8] == 0u8
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        assert st.block_ops.loot_drops.len() == 1u64 && st.block_ops.loot_drops[0].state_id == 66u32
+    })
 }
