@@ -114,3 +114,10 @@ check("if subscription_hover(mx,my,bx,by,i)" in screen and
       "let size = if i == 0u8 { 16.0f32 } else { 14.0f32 }" in screen and
       "addon_hover(mx,my,bx,by,size,size)" in screen, "subscription bounds")
 print("Blood subscription bounds: 16 and 14")
+
+# The Java lambda is named post, but it is registered on Pre.
+check("LevelTickEvent.Pre.class" in java["DysonCubeProject"], "level tick phase")
+tick = text(port / "lifecycle.blood").split("pub fn on_server_tick()", 1)[1].split("priv fn tick_machines", 1)[0]
+steps = ["menu_server()", "advancement_tick(c)", "generate_index(c)", "tick_machines(c)"]
+check([tick.index(step) for step in steps] == sorted(tick.index(step) for step in steps), "pre-level operation order")
+print("Matched pre-level operation order within the server callback")

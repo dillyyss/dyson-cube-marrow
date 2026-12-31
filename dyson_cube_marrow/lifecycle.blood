@@ -192,13 +192,13 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
     // Run even when no machine remains, so detached cursors can be recovered.
     return_closed()
     let c = server_rules()
-    let live = tick_machines(c)
-    // LevelTickEvent.Post publishes consumption and milestones before refill.
+    // DysonCubeProject.java:59 subscribes to Pre despite naming the argument post.
+    // Publish prior consumption and milestones before refill and machine work.
     // Neither the parent block registry nor a machine is needed for generation.
     menu_server()
     advancement_tick(c)
     generate_index(c)
-    live
+    tick_machines(c)
 }
 priv fn tick_machines(c: Rules) -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let .Some(data_buf) = directory_read(false) else { return 0u64 }
@@ -488,7 +488,7 @@ test "controller refusal survives directory reload and disabled drops accept onc
     })
 }
 
-test "post-tick generation funds the next machine pass and resets consumption" {
+test "pre-level generation funds the first machine pass and preserves consumption until refill" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
     defer { marrow.sim_close(move sim) }
     marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
@@ -509,16 +509,18 @@ test "post-tick generation funds the next machine pass and resets consumption" {
         assert save_sphere(m.hi,m.lo,Sphere { beams:1u32,sails:5u32,stored:0u32,consumed:17u32 })
         assert on_server_tick() == 1u64
         let .Some(dir) = directory_read(false) else { assert false; return }
-        assert balance(dir.view_of(),8u64) == .Some(0u32)
-        let .Some(first) = load_sphere(m.hi,m.lo) else { assert false; return }
-        assert first.stored == 100u32 && first.consumed == 0u32
-        assert on_server_tick() == 1u64
         assert balance(dir.view_of(),8u64) == .Some(100u32)
+        let .Some(first) = load_sphere(m.hi,m.lo) else { assert false; return }
+        assert first.stored == 0u32 && first.consumed == 100u32
+        assert on_server_tick() == 1u64
+        assert balance(dir.view_of(),8u64) == .Some(200u32)
         let .Some(second) = load_sphere(m.hi,m.lo) else { assert false; return }
-        assert second.stored == 100u32 && second.consumed == 0u32
+        assert second.stored == 0u32 && second.consumed == 100u32
         marrow.sim_set_chunk_block_ticking(sim,0i32,0i32,0i32,false)
         assert on_server_tick() == 1u64
-        assert balance(dir.view_of(),8u64) == .Some(100u32)
+        assert balance(dir.view_of(),8u64) == .Some(200u32)
+        let .Some(paused) = load_sphere(m.hi,m.lo) else { assert false; return }
+        assert paused.stored == 100u32 && paused.consumed == 0u32
     }
 }
 
