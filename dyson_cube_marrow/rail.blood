@@ -110,7 +110,7 @@ priv fn run_rail(at: u64,m: Machine,c: Rules) needs { marrow.Save, marrow.WorldR
     if b[2] == 0u8 && b[40] == 0u8 && b[3] == 0u8 { return }
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return }
     let .Some(s) = load_sphere(m.hi,m.lo) else { return }
-    let sky: bool = marrow.WorldRead.sees_sky(m.dim,m.x,m.y+2i32,m.z)
+    let sky: bool = machine_sky(m)
     let angle = server_angle(m.dim,w)
     let day = angle.is_some() && (marrow.WorldRead.dimension_is_day(m.dim) ?? false)
     let completed: Option<Sphere> = rail_step(mut b,s,w,sky,day,angle ?? 0.0f32,c)

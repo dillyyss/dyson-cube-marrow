@@ -71,11 +71,17 @@ priv fn refund_balance(data: [u8],at: u64,offer: u32,sent: u32) -> bool needs { 
     if refund > 2147483647u32-remaining { return false }
     save_balance(at,machine_at(data,at),remaining+refund)
 }
+// 1.21.1 BlockAndTintGetter.canSeeSky compares SKY brightness with
+// getMaxLightLevel at pos.above(). Block light never contributes.
+priv fn machine_sky(m: Machine) -> bool needs { marrow.WorldRead } {
+    let (_,sky) = marrow.WorldRead.light_at(m.dim,m.x,m.y+1i32,m.z)
+    sky == 15u8
+}
 priv fn receiver_tick(data: [u8],at: u64,m: Machine,c: Rules) -> bool needs { marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let .Some(before) = balance(data,at) else { return false }
     let buffer = before
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return false }
-    if before < c.receiver_buffer && (marrow.WorldRead.dimension_is_day(m.dim) ?? false) && w.rain <= 0.2f32 && marrow.WorldRead.sees_sky(m.dim,m.x,m.y+4i32,m.z) {
+    if before < c.receiver_buffer && (marrow.WorldRead.dimension_is_day(m.dim) ?? false) && w.rain <= 0.2f32 && machine_sky(m) {
         if load_sphere(m.hi,m.lo) is .Some(s) {
             let (next,total) = receive(s,c,before,true,false,true)
             if total > before {
@@ -257,5 +263,24 @@ test "receiver uses the loaded dimension daylight predicate even when its raw ti
         marrow.sim_set_dimension_is_day(sim,m.dim,.Some(true))
         assert receiver_tick(data,8u64,m,defaults())
         assert balance(data,8u64) == .Some(100u32)
+    }
+}
+
+test "sky eligibility follows the first child light sample even under non-air" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    let m = Machine {dim:0i32,x:4i32,y:60i32,z:4i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldWrite.set_block(0i32,4i32,65i32,4i32,9u32)
+        for sample in [0xF0u8,0xEFu8,0x0Fu8] {
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.dims[0u64].lights.insert(marrow.pack_block_pos(4i32,61i32,4i32),sample)
+            })
+            assert machine_sky(m) == (sample == 0xF0u8)
+            m.receiver = true
+            assert machine_sky(m) == (sample == 0xF0u8)
+            m.receiver = false
+        }
     }
 }

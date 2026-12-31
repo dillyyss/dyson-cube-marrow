@@ -77,6 +77,10 @@ test "server port request, saved progress, roof interruption and controller remo
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
     defer { marrow.sim_close(move sim) }
     marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    // SimHost does not run the light engine through transparent children.
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.dims[0u64].lights.insert(marrow.pack_block_pos(4i32,61i32,4i32),0xF0u8)
+    })
     marrow.sim_set_chunk_block_ticking(sim,0i32,0i32,0i32,true)
     let w: marrow.WorldInfo = marrow.world_info_empty()
     w.day_time = 3000i64
@@ -150,6 +154,9 @@ test "server port request, saved progress, roof interruption and controller remo
         assert paused.view_of()[3] == 1u8
         marrow.sim_set_chunk_block_ticking(sim,0i32,0i32,0i32,true)
         marrow.WorldWrite.set_block(0i32,4i32,63i32,4i32,9u32)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+            st.dims[0u64].lights.insert(marrow.pack_block_pos(4i32,61i32,4i32),0xE0u8)
+        })
         assert on_server_tick() == 1u64
         let .Some(stopped_rail_buf) = read_rail(8u64,m) else { assert false; return }
         let stopped = stopped_rail_buf.view_of_mut()

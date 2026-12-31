@@ -67,7 +67,7 @@ priv fn register_machines(mut builder: content.ContentPackBuilder) {
         let _ = content.ContentPackBuilder.set_block_sound(mut builder,ns,paths[i],.Metal)
         if i == 2u64 {
             let extras = content.block_extras_default()
-            extras.flags = content.MBLX_DYNAMIC_SHAPE | content.MBLX_EMPTY_OCCLUSION
+            extras.flags = content.MBLX_DYNAMIC_SHAPE | content.MBLX_EMPTY_OCCLUSION | content.MBLX_PROPAGATES_SKYLIGHT
             let _ = content.ContentPackBuilder.set_block_extras(mut builder,ns,paths[i],extras)
             let none: [content.QuarterBox; 0] = []
             // The server outline ray reads the default state, even for dynamic blocks.
@@ -120,6 +120,8 @@ test "default server selection covers child cells without adding solid collision
     let bytes = b.finish_checked().unwrap_or(Vec.new<u8>())
     let raw = bytes.view_of()
     let hash = content.id_hash("dysoncubeproject","multiblock_structure")
+    let .Some(extras) = content.find_block_extras_by_hash(raw,hash) else { assert false; return }
+    assert (extras.flags & content.MBLX_PROPAGATES_SKYLIGHT) != 0u32
     for ch in [content.MSH2_CH_OUTLINE,content.MSH2_CH_RAYCAST,content.MSH2_CH_COLLISION] {
         let .Some((off,n)) = content.find_block_shape_msh2_by_hash(raw,hash,content.MSH2_STATE_DEFAULT,ch) else { assert false; return }
         if ch == content.MSH2_CH_COLLISION { assert n == 0u32; continue }
