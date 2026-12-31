@@ -191,14 +191,20 @@ priv fn finish_loot(at: u64,m: Machine,sid: u32,accepted: bool) -> bool needs { 
 pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     // Run even when no machine remains, so detached cursors can be recovered.
     return_closed()
+    let c = server_rules()
+    let live = tick_machines(c)
+    // LevelTickEvent.Post publishes consumption and milestones before refill.
+    // Neither the parent block registry nor a machine is needed for generation.
     menu_server()
+    advancement_tick(c)
+    generate_index(c)
+    live
+}
+priv fn tick_machines(c: Rules) -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let .Some(data_buf) = directory_read(false) else { return 0u64 }
     let data: [u8] = data_buf.view_of_mut()
     let .Some(child) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return 0u64 }
     if child == 0u32 || child == marrow.BLOCK_UNLOADED { return 0u64 }
-    let c: Rules = server_rules()
-    advancement_tick(c)
-    generate_index(c)
     let flags = Vec.filled<u8>(directory_count(data),0u8)
     let cleared = flags.view_of_mut()
     let changed: bool = false
@@ -475,4 +481,41 @@ test "controller refusal survives directory reload and disabled drops accept onc
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         assert st.block_ops.loot_drops.len() == 1u64 && st.block_ops.loot_drops[0].state_id == 66u32
     })
+}
+
+test "post-tick generation funds the next machine pass and resets consumption" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d { x: 4.0f64,y: 60.0f64,z: 4.0f64 })
+    marrow.sim_register_block_state(sim,66u32,"dysoncubeproject:ray_receiver_controller",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    marrow.sim_register_block_state(sim,67u32,"dysoncubeproject:multiblock_structure",true,marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE,2.0f32,[0.0f32,0.0f32,0.0f32,1.0f32,1.0f32,1.0f32])
+    marrow.sim_set_world_info(sim,0i32,marrow.world_info_empty())
+    marrow.sim_set_dimension_is_day(sim,0i32,.Some(true))
+    provide { marrow.SimHost(sim) } {
+        let m = Machine { dim:0i32,x:4i32,y:60i32,z:4i32,receiver:true,hi:42u64,lo:55u64 }
+        marrow.WorldWrite.set_block(0i32,4i32,60i32,4i32,66u32)
+        assert install_machine(m,1u32,67u32)
+        assert save_sphere(m.hi,m.lo,Sphere { beams:1u32,sails:5u32,stored:0u32,consumed:17u32 })
+        assert on_server_tick() == 1u64
+        let .Some(dir) = directory_read(false) else { assert false; return }
+        assert balance(dir.view_of(),8u64) == .Some(0u32)
+        let .Some(first) = load_sphere(m.hi,m.lo) else { assert false; return }
+        assert first.stored == 100u32 && first.consumed == 0u32
+        assert on_server_tick() == 1u64
+        assert balance(dir.view_of(),8u64) == .Some(100u32)
+        let .Some(second) = load_sphere(m.hi,m.lo) else { assert false; return }
+        assert second.stored == 100u32 && second.consumed == 0u32
+    }
+}
+
+test "sphere generation is independent of child registration" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    provide { marrow.SimHost(sim) } {
+        assert save_sphere(42u64,55u64,Sphere { beams:1u32,sails:5u32,stored:0u32,consumed:17u32 })
+        assert on_server_tick() == 0u64
+        let .Some(s) = load_sphere(42u64,55u64) else { assert false; return }
+        assert s.stored == 100u32 && s.consumed == 0u32
+    }
 }
