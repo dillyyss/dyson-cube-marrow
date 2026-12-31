@@ -1,4 +1,4 @@
-Dyson Cube Project for Marrow 0.0.2 (unofficial alpha)
+Dyson Cube Project for Marrow 0.0.4 (unofficial alpha)
 Native Blood port by dillyyss, distributed under MIT except as noted below.
 Source and build instructions https://github.com/dillyyss/dyson-cube-marrow
 

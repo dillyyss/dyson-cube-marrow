@@ -1,12 +1,12 @@
 # Dyson Cube Project for Marrow
 
-Unofficial alpha port in Blood for Minecraft 26.4.1, Marrow 0.3.27 and Blood 0.0.27. Based on [Innovative Online Industries, Dyson Cube Project 1.0.5](https://github.com/InnovativeOnlineIndustries/Dyson-Cube-Project/tree/13c01e04e324ad08d430a280e045f1399b499e6b) for NeoForge 1.21.1. The original MIT notice is in LICENSE.
+Unofficial alpha port in Blood for Minecraft 26.4.1, Marrow 0.3.28 and Blood 0.0.28. Based on [Innovative Online Industries, Dyson Cube Project 1.0.5](https://github.com/InnovativeOnlineIndustries/Dyson-Cube-Project/tree/13c01e04e324ad08d430a280e045f1399b499e6b) for NeoForge 1.21.1. The original MIT notice is in LICENSE.
 
-## 0.0.4 local development build
+## 0.0.4 alpha
 
 Right-click any controller or structure block to open its machine menu. Hover outlines and walking collision follow the original machine geometry clipped to the selected block. Aim at solid parts of the receiver rim and lens. The upper ejector cell remains clickable without drawing a cube around the moving barrel. Empty clearance positions have no interaction target.
 
-Use Minecraft 26.4.1 with Marrow 0.3.27 on both endpoints. Menu v11 requires matching builds. Back up the world before switching. The new cargo format can store an arbitrary item carrying a Dyson component. Do not downgrade a world containing new cargo records. See [the source audit](SOURCE-AUDIT.md) for verification scope.
+Use Minecraft 26.4.1 with Marrow 0.3.28 on both endpoints. Menu v11 requires matching builds. Back up the world before switching. The new cargo format can store an arbitrary item carrying a Dyson component. Do not downgrade a world containing new cargo records. See [the source audit](SOURCE-AUDIT.md) for verification scope.
 
 ## Historical 0.0.2 alpha
 
@@ -54,7 +54,7 @@ See [the upstream class audit](SOURCE-AUDIT.md) for file mappings and multiplaye
 
 ## Local development after 0.0.1
 
-Use matching development builds on both endpoints. The local script targets Marrow 0.3.27 and uses build/tools327 for the SDK and runtime and Blood 0.0.27 in build/tools327/blood/bin. It writes build/dyson-dev327.clot. The registry builds its own platform binaries from the source and asset layers.
+Use matching development builds on both endpoints. The local script targets Marrow 0.3.28 and uses build/tools328 for the SDK and runtime and Blood 0.0.28 in build/tools328/blood/bin. It writes build/dyson-dev328.clot. The registry builds its own platform binaries from the source and asset layers.
 
 Back up your world before trying the development build. The first 128 directory records retain their offsets. When all slots are occupied, placement appends another 128 records within the SDK save payload limit. An extended directory cannot be opened by the alpha. The client uses visible controller coordinates to distinguish tracking updates with the same slot hint.
 
