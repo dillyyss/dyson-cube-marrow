@@ -2,9 +2,9 @@
 
 Unofficial alpha port in Blood for Minecraft 26.4.1, Marrow 0.3.29 and Blood 0.0.28. Based on [Innovative Online Industries, Dyson Cube Project 1.0.5](https://github.com/InnovativeOnlineIndustries/Dyson-Cube-Project/tree/13c01e04e324ad08d430a280e045f1399b499e6b) for NeoForge 1.21.1. The original MIT notice is in LICENSE.
 
-## Unreleased development checkout
+## 0.0.5 alpha
 
-Use matching builds on Marrow 0.3.29. The development manifest still carries the previous alpha version. Keep local builds separate from the published release. The registered level pre-tick hook controls generation and machine work. The ejector accepts fixed time when the other launch conditions hold. Receiver eligibility still requires daylight.
+Use matching builds on Marrow 0.3.29. This alpha includes changes to item recovery, sky checks, machine timing and launch effects. Full in-world parity remains unverified. The registered level pre-tick hook controls generation and machine work. The ejector accepts fixed time when the other launch conditions hold. Receiver eligibility still requires daylight.
 
 Use the configured Drop key over a slot to throw one item or hold Control to throw the stack. With a carried stack, right-click outside the panel to toss one or left-click to toss all. In creative mode, drag the pick-item binding over multiple eligible slots to fill them. Test on a backed-up world. See [the current audit](PARITY-REVIEW.md).
 

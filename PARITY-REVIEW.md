@@ -4,9 +4,9 @@ Reviewed local e5935a6 against [Dyson Cube Project 1.0.5, 13c01e0](https://githu
 
 **Parity remains open.** The earlier numerical estimate missed independent draw calls and UI differences. This review checks specific behavior across the [36-class inventory](SOURCE-AUDIT.md). It is not a proof of every path through NeoForge, Titanium or Marrow. The sun overlay, absent upstream texture and integrations requiring other mods remain outside the requested scope.
 
-## Current development checkpoint on Marrow 0.3.29
+## 0.0.5 alpha checkpoint on Marrow 0.3.29
 
-This section supersedes the 0.3.28 SDK limitations below. No release or registry upload. Official runtime 0.3.29, Blood 0.0.28, MC 26.4.1, schema 0x9B81E7C2A305F701. The Windows host and SDK archives matched the release SHA-256 digests. The isolated build reuses the existing Blood compiler.
+This section supersedes the 0.3.28 SDK limitations below. This alpha has not been verified in-world. Official runtime 0.3.29, Blood 0.0.28, MC 26.4.1, schema 0x9B81E7C2A305F701. The Windows host and SDK archives matched the release SHA-256 digests. The isolated build reuses the existing Blood compiler.
 
 * [#4118](https://github.com/MarrowMC/marrow/issues/4118) and [#4123](https://github.com/MarrowMC/marrow/pull/4123) supply the fixed-time flag. rail_not_night requires an available daylight answer and accepts either daylight or fixed time. The receiver still requires day. Test fixed-time skylight separately from rain, angle and roof conditions.
 * [#4119](https://github.com/MarrowMC/marrow/issues/4119) and [#4125](https://github.com/MarrowMC/marrow/pull/4125) supply ServerLevelPreTick. level_pass ignores unbound and truncated type IDs for generation, uses the registered overworld type and checks milestones every 200 pre-tick game ticks. Like the pinned unconditional Pre subscriber, generation runs before the normal-ticking guard. Only machines in the event dimension advance when runs_normally is true. The server callback still handles detached cursors. Viewer requests are drained once on the primary level with four-tick refresh to preserve action limits. This retains scoped synchronization instead of broadcasting every custom-level snapshot. Compare multiple overworld-type levels and frozen time in-world. The existing ChunkUnload hook remains active.
