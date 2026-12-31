@@ -257,6 +257,54 @@ test "right split, deposit one, stale session and close recovery" {
 
 // Validate the complete selection server-side. The packet never supplies
 // an item hash, amount, player identity or destination outside the menu.
+priv fn creative_drag(id: u32,m: Machine,at: u64,gen: u32,held: [u8;40],mask: u64) needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(v) = marrow.WorldRead.player_vitals(id) else { return }
+    if v.game_mode != marrow.GAME_MODE_CREATIVE || gen == 0u32 || held[24] == 0u8 || wire.get_u32_le(held,28u64) != gen { return }
+    if mask == 0u64 || mask >> 37u64 != 0u64 || (mask & (mask-1u64)) == 0u64 { return }
+    let .Some(meta) = restore_meta(held) else { return }
+    let hash = held_hash(held)
+    let cap = held_max(held)
+    let added = 0i64
+    for i in 0u64..37u64 {
+        if (mask & (1u64 << i)) == 0u64 { continue }
+        if i == 0u64 {
+            if m.receiver || held_rail_kind(held) == 0u8 { continue }
+            let .Some(raw) = read_rail(at,m) else { return }
+            let buf = copy_record(raw.view_of(),if meta == 0u32 { 0u64 } else { cargo_capacity(meta) })
+            let b = buf.view_of_mut()
+            if b[40] == 0u8 {
+                if !bind_cargo(mut b,hash,meta) { continue }
+            } else if rail_hash(b) != hash || !matches_rail(b,meta) { continue }
+            let max = std.num.min(cap,rail_space_limit(b))
+            if max <= b[40] { continue }
+            let n = max-b[40]
+            b[40] = max
+            if save_rail(at,b) { added += n.to_i64() }
+        } else {
+            let slot = i.to_u16()-1u16
+            let s = marrow.WorldRead.player_slot_get(id,slot)
+            let n = cap.to_i64()
+            if !marrow.stack_handle_is_empty(s) {
+                if s.key.bits != hash || !equivalent_meta(s.aux_val,meta) || s.amount >= n { continue }
+                n -= s.amount
+            }
+            let result = marrow.WorldWrite.player_inventory_transfer(id,slot,hash,meta,n,0u16,false)
+            added += result.moved
+        }
+    }
+    if added <= 0i64 { return }
+    let next = held.clone()
+    next[24] = std.num.max(0i64,held[24].to_i64()-added).to_u8()
+    if next[24] == 0u8 {
+        next[25] = 0u8
+        next[26] = 0u8
+        next[27] = 0u8
+        wire.put_u64_le(mut next,32u64,0u64)
+    }
+    if !held_write(next) { let _ = held_write(next) }
+    let _ = marrow.WorldWrite.player_save(id)
+}
+
 priv fn drag_slots(id: u32,m: Machine,at: u64,gen: u32,held: [u8; 40],mask: u64,right: bool) needs { marrow.Save, marrow.WorldRead, marrow.WorldWrite } {
     if held[24] == 0u8 || mask == 0u64 || mask >> 37u64 != 0u64 || wire.get_u32_le(held,28u64) != gen { return }
     if (mask & (mask-1u64)) == 0u64 {
@@ -571,5 +619,36 @@ test "slot and outside toss preserve components, reject stale cursors and respec
         let drops = marrow.sim_player_toss_drops(sim)
         assert drops.len() == 3u64 && drops[0].count == 1u32 && drops[1].count == 1u32 && drops[2].count == 7u32
         assert drops[2].meta_id != 0u32 && drops[2].pickup_delay == 40i32
+    }
+}
+
+test "creative drag requires authority and fills machine and player to capacity" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d {x:0.0f64,y:60.0f64,z:0.0f64})
+    let v = marrow.player_vitals_empty()
+    v.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(sim,1u32,.Some(v))
+    let m = Machine {dim:0i32,x:0i32,y:60i32,z:0i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let .Some(b) = held_read(1u64,2u64) else { assert false; return }
+        b[24] = 11u8
+        b[25] = 3u8
+        wire.put_u32_le(mut b,28u64,5u32)
+        assert held_write(b)
+        creative_drag(1u32,m,8u64,5u32,b,7u64)
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(1u32,0u16))
+        v.game_mode = marrow.GAME_MODE_CREATIVE
+        marrow.sim_set_player_vitals(sim,1u32,.Some(v))
+        creative_drag(1u32,m,8u64,6u32,b,7u64)
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(1u32,0u16))
+        creative_drag(1u32,m,8u64,5u32,b,7u64)
+        let .Some(r) = read_rail(8u64,m) else { assert false; return }
+        assert r.view_of()[40] == 64u8
+        assert marrow.WorldRead.player_slot_get(1u32,0u16).amount == 64i64
+        assert marrow.WorldRead.player_slot_get(1u32,1u16).amount == 64i64
+        let .Some(after) = held_read(1u64,2u64) else { assert false; return }
+        assert after[24] == 0u8
     }
 }

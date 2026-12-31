@@ -10,6 +10,7 @@ priv struct Panel {
     pub last_slot: u8
     pub last_ns: u64
     pub drag: u64
+    pub cloning: bool
     pub dragging_right: bool
     pub down: bool
     pub previous_buttons: u32
@@ -18,7 +19,7 @@ priv struct Panel {
     pub age: u32
 }
 priv fn blank_panel() -> Panel {
-    Panel { icon_ack:0u64,cargo_hash:0u64,cargo_meta:0u32,held_meta:0u32,token:0u64,packet:[0u8; 50],last_slot:255u8,last_ns:0u64,drag:0u64,dragging_right:false,down:true,previous_buttons:7u32,swap_target:0u8,pending:0u8,age:0u32 }
+    Panel { icon_ack:0u64,cargo_hash:0u64,cargo_meta:0u32,held_meta:0u32,token:0u64,packet:[0u8; 50],last_slot:255u8,last_ns:0u64,drag:0u64,cloning:false,dragging_right:false,down:true,previous_buttons:7u32,swap_target:0u8,pending:0u8,age:0u32 }
 }
 priv fn valid_panel(p: [u8]) -> bool {
     if p.len() != 50u64 || wire.get_u32_le(p,0u64) == 0u32 || wire.get_u32_le(p,12u64) == 0u32 || wire.get_u32_le(p,28u64) == 0u32 { return false }
@@ -47,7 +48,7 @@ priv fn poll_panel() needs { marrow.WorldRead, marrow.Core, marrow.Ui, marrow.Ne
     req[0] = lease.value.panel.pending
     wire.put_u32_le(mut req,1u64,wire.get_u32_le(lease.value.panel.packet,0u64))
     let n: u64 = if extended_action(req[0]) { 13u64 } else { 5u64 }
-    wire.put_u64_le(mut req,5u64,if lease.value.panel.pending >= 153u8 { lease.value.panel.swap_target.to_u64() } else { lease.value.panel.drag })
+    wire.put_u64_le(mut req,5u64,if lease.value.panel.pending >= 153u8 && lease.value.panel.pending < 168u8 { lease.value.panel.swap_target.to_u64() } else { lease.value.panel.drag })
     wire.put_u64_le(mut req,n,lease.value.panel.token)
     let size = n+8u64
     if req[0] != 0u8 {
@@ -348,7 +349,8 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
         lease.value.panel.down = (buttons & 3u32) != 0u32
         return
     }
-    let down: bool = (buttons & 3u32) != 0u32
+    let clone_drag = p[40] > 0u8 && marrow.Input.keybind_down(prim.id_hash_full("key.pickItem"))
+    let down: bool = (buttons & 3u32) != 0u32 || clone_drag
     let right: bool = (buttons & 2u32) != 0u32
     let shift = marrow.Input.key_down(340u32) || marrow.Input.key_down(344u32)
     let base: u8 = if shift { 3u8 } else if right { 77u8 } else { 40u8 }
@@ -372,7 +374,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
             lease.value.panel.swap_target = slot
             lease.value.panel.pending = if ctrl { 165u8 } else { 164u8 }
             lease.value.panel.last_slot = 255u8
-        } else if down && p[40] != 0u8 && slot >= 37u8 && (mx < x || my < y || mx >= x+176.0f32 || my >= y+184.0f32) {
+        } else if down && !clone_drag && p[40] != 0u8 && slot >= 37u8 && (mx < x || my < y || mx >= x+176.0f32 || my >= y+184.0f32) {
             lease.value.panel.swap_target = 37u8
             lease.value.panel.pending = if right { 166u8 } else { 167u8 }
             lease.value.panel.last_slot = 255u8
@@ -392,7 +394,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
     }
     if down && lease.value.panel.pending == 0u8 && (!lease.value.panel.down || lease.value.panel.drag != 0u64) {
         let now = marrow.Core.wall_time_ns()
-        let twice = !lease.value.panel.down && !right && !shift && slot < 37u8 &&
+        let twice = !clone_drag && !lease.value.panel.down && !right && !shift && slot < 37u8 &&
             lease.value.panel.last_slot == slot && now >= lease.value.panel.last_ns &&
             now-lease.value.panel.last_ns < 250000000u64 && lease.value.panel.pending == 0u8
         if !lease.value.panel.down {
@@ -402,14 +404,14 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
         if twice {
             lease.value.panel.pending = 116u8+slot
         } else if slot < 37u8 {
-            if p[40] > 0u8 && !shift {
-                if lease.value.panel.drag == 0u64 { lease.value.panel.dragging_right = right }
+            if p[40] > 0u8 && (!shift || clone_drag) {
+                if lease.value.panel.drag == 0u64 { lease.value.panel.cloning = clone_drag; lease.value.panel.dragging_right = right }
                 lease.value.panel.drag = lease.value.panel.drag | (1u64 << slot.to_u64())
             } else if !lease.value.panel.down { lease.value.panel.pending = base+slot }
         }
     }
     if !down && lease.value.panel.down && lease.value.panel.pending == 0u8 && lease.value.panel.drag != 0u64 {
-        lease.value.panel.pending = if lease.value.panel.dragging_right { 115u8 } else { 114u8 }
+        lease.value.panel.pending = if lease.value.panel.cloning { 168u8 } else if lease.value.panel.dragging_right { 115u8 } else { 114u8 }
     }
     for i in 0u8..2u8 {
         let bx: f32 = x+9.0f32+i.to_f32()*18.0f32
@@ -478,7 +480,7 @@ priv fn receive_panel(mut panel: Panel,buf: [u8]) -> bool {
         for j in 40u64..50u64 {
             if panel.packet[j] != next[j] {
                 panel.drag = 0u64
-                if panel.pending == 114u8 || panel.pending == 115u8 { panel.pending = 0u8 }
+                if panel.pending == 114u8 || panel.pending == 115u8 || panel.pending == 168u8 { panel.pending = 0u8 }
                 break
             }
         }
@@ -687,7 +689,7 @@ priv fn receive_items(mut panel: Panel,mut buf: [u8]) -> bool needs { marrow.Ui 
     }
     if candidate.drag != 0u64 && candidate.held_meta != panel.held_meta {
         candidate.drag = 0u64
-        if candidate.pending == 114u8 || candidate.pending == 115u8 { candidate.pending = 0u8 }
+        if candidate.pending == 114u8 || candidate.pending == 115u8 || candidate.pending == 168u8 { candidate.pending = 0u8 }
     }
     panel = candidate
     true
