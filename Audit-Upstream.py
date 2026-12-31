@@ -27,6 +27,9 @@ check(git("rev-parse", "HEAD") == pin, "Wrong reference revision")
 check(not git("status", "--porcelain", "--", "src"), "Modified upstream sources")
 java = {p.stem: text(p) for p in (up / "src/main/java").rglob("*.java")}
 print("Pinned reference", pin, len(java), "Java classes")
+sounds = Path("assets/dysoncubeproject/sounds.json")
+check(json.loads(text(up / "src/main/resources" / sounds)) == json.loads(text(port / sounds)), sounds)
+print("Matched sound events and subtitles")
 counts = {"png": 0, "ogg": 0, "translations": 0, "recipes": 0, "models": 0}
 for tree in ["main", "generated"]:
     res = up / "src" / tree / "resources"

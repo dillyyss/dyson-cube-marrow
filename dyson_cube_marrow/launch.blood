@@ -49,19 +49,24 @@ priv fn render_launch(mut scene: Scene,v: Motion,cam: marrow.CameraPose,now: i64
     let seconds = ticks/20.0f32
     let (pos,q) = transform(1u64,v)
     let origin = vec((v.x.to_f64()-cam.x).to_f32()+pos.x,(v.y.to_f64()-cam.y).to_f32()+pos.y,(v.z.to_f64()-cam.z).to_f32()+pos.z)
+    // Keep the Java submission order. Charging and shock are separate
+    // branches, including a restored charge during the initial shot window.
     if age < 6u64 || v.charge > 35u8 {
         if scene.electric == 0u32 { scene.electric = effect_material("rail_electric") }
-        if scene.electric != 0u32 {
-            if scene.jitter == 0u64 { scene.jitter = (marrow.Core.wall_time_ns() ^ 25214903917u64) & 281474976710655u64 }
-            electric_draw(mut scene,origin,q,age,v.charge,ticks)
+        if scene.electric != 0u32 && v.charge > 35u8 {
+            if scene.jitter == 0u64 { scene.jitter = seeded_jitter(marrow.Core.wall_time_ns()) }
+            electric_draw(mut scene,origin,q,28u64,v.charge,ticks)
         }
     }
     if age >= 28u64 { return }
     if scene.beam == 0u32 { scene.beam = effect_material("rail_beam") }
-    if scene.beam == 0u32 { return }
-    let p = beam_vertices(origin,q,age,seconds)
     let idx: [u32; 12] = [0u32,1u32,2u32,0u32,2u32,3u32,4u32,5u32,6u32,4u32,6u32,7u32]
-    let _: bool = marrow.Gpu.vfx_draw(scene.beam,0u32,p,idx)
+    if scene.beam != 0u32 {
+        let p = beam_vertices(origin,q,age,seconds)
+        let _: bool = marrow.Gpu.vfx_draw(scene.beam,0u32,p,idx)
+    }
+    if age < 6u64 && scene.electric != 0u32 { electric_draw(mut scene,origin,q,age,0u8,ticks) }
+    if scene.beam == 0u32 { return }
     let glow = launch_vertices(origin,q,age,seconds,true)
     let _: bool = marrow.Gpu.vfx_draw(scene.beam,0u32,glow,idx)
 }
@@ -87,8 +92,8 @@ test "world launch uses the active camera time without a HUD frame and rejects c
     }
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         assert st.vfx.vfx_draws.len() == 4u64
-        assert st.vfx.vfx_draws[0].indices.len() == 672u64
-        assert st.vfx.vfx_draws[1].indices.len() == 12u64
+        assert st.vfx.vfx_draws[0].indices.len() == 12u64
+        assert st.vfx.vfx_draws[1].indices.len() == 672u64
         assert wire.get_u32_le(st.vfx.vfx_draws[1].verts_24b.view_of(),12u64) == (3.5f32/20.0f32).to_bits()
         assert wire.get_u32_le(st.vfx.vfx_draws[2].verts_24b.view_of(),16u64) == 1.2f32.to_bits()
         assert wire.get_u32_le(st.vfx.vfx_draws[3].verts_24b.view_of(),12u64) == (40.5f32/20.0f32).to_bits()
@@ -120,6 +125,17 @@ priv fn arc_count(progress: u8) -> u64 {
     if progress <= 35u8 || progress >= 120u8 { return 0u64 }
     ((progress.to_u64()-35u64)*38u64+84u64)/85u64*7u64
 }
+// The marker bit distinguishes a valid 48-bit zero state from an
+// uninitialized local stream. LegacyRandomSource.nextFloat takes 24 bits.
+priv fn seeded_jitter(seed: u64) -> u64 {
+    ((seed ^ 25214903917u64) & 281474976710655u64) | 281474976710656u64
+}
+priv fn next_jitter(mut scene: Scene) -> f32 {
+    let state = scene.jitter.wrapping_mul(25214903917u64).wrapping_add(11u64) & 281474976710655u64
+    scene.jitter = state | 281474976710656u64
+    (state >> 24u64).to_f32()/16777216.0f32
+}
+
 priv fn electric_draw(mut scene: Scene,origin: math.V3,q: anim.Quat,age: u64,progress: u8,t: f32) needs { marrow.Gpu } {
     let shock = age < 6u64
     let pairs = if shock { 224u64 } else { arc_count(progress) }
@@ -146,8 +162,7 @@ priv fn electric_draw(mut scene: Scene,origin: math.V3,q: anim.Quat,age: u64,pro
         } else {
             let ring = (i/7u64).to_f32()
             let k = (i%7u64).to_f32()
-            scene.jitter = scene.jitter.wrapping_mul(25214903917u64).wrapping_add(11u64) & 281474976710655u64
-            let seed = k*17.0f32+ring*31.0f32+(scene.jitter >> 24u64).to_f32()/16777216.0f32*6.0f32
+            let seed = k*17.0f32+ring*31.0f32+next_jitter(mut scene)*6.0f32
             x = 0.12f32+0.05f32*ring
             let angle1 = arc_radians(k*(360.0f32/7.0f32)+arc_sin((t+seed)*0.6f32)*20.0f32)
             a = angle1.to_f64()
@@ -225,4 +240,14 @@ test "projectile glow crosses at local X 501.25 halfway through launch" {
     assert wire.get_u32_le(p,100u64) == (-0.1f32).to_bits()
     assert wire.get_u32_le(p,104u64) == (-0.18f32).to_bits()
     assert wire.get_u32_le(p,16u64) == 1.2f32.to_bits()
+}
+
+test "local arc stream matches Java Random nextFloat for seed zero" {
+    let scene = new_scene()
+    scene.jitter = seeded_jitter(0u64)
+    assert next_jitter(mut scene) == 0.73096776f32
+    assert next_jitter(mut scene) == 0.831441f32
+    assert next_jitter(mut scene) == 0.24053639f32
+    scene.jitter = seeded_jitter(25214903917u64)
+    assert scene.jitter != 0u64 && next_jitter(mut scene) == 0.0f32
 }
