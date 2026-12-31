@@ -16,13 +16,15 @@ priv fn cue_due(v: Motion,w: marrow.WorldInfo) -> bool {
 priv fn client_cues(scene: Scene,w: marrow.WorldInfo) needs { marrow.Ui } {
     for i in 0u64..scene.slots.len() {
         let v = scene.slots.view_of()[i].clone()
-        if !cue_due(v,w) { continue }
-        let ray = v.kind == 2u8
-        let sound: str = if ray { "dysoncubeproject:ray" } else { "dysoncubeproject:railgun" }
-        let volume: f32 = if ray { 0.5f32 } else { 1.0f32 }
-        let pos: marrow.Vec3d = marrow.Vec3d { x:v.x.to_f64(),y:v.y.to_f64(),z:v.z.to_f64() }
-        let _: bool = marrow.Ui.play_client_sound(prim.id_hash_full(sound),marrow.SOUND_SOURCE_BLOCKS,volume,1.0f32,false,pos)
+        if v.kind == 2u8 && cue_due(v,w) { play_machine_cue(v) }
     }
+}
+priv fn play_machine_cue(v: Motion) needs { marrow.Ui } {
+    let ray = v.kind == 2u8
+    let sound: str = if ray { "dysoncubeproject:ray" } else { "dysoncubeproject:railgun" }
+    let volume: f32 = if ray { 0.5f32 } else { 1.0f32 }
+    let pos: marrow.Vec3d = marrow.Vec3d { x:v.x.to_f64(),y:v.y.to_f64(),z:v.z.to_f64() }
+    let _: bool = marrow.Ui.play_client_sound(prim.id_hash_full(sound),marrow.SOUND_SOURCE_BLOCKS,volume,1.0f32,false,pos)
 }
 
 test "charge sound requires a fresh seven-tick pose and never repeats on cached poses" {

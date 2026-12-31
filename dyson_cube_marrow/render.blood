@@ -82,7 +82,7 @@ priv fn saved_angles(at: u64,m: Machine) -> Option<(f32,f32)> needs { marrow.Sav
     if !(pitch >= 0.0f32 && pitch <= 360.0f32 && yaw >= 0.0f32 && yaw <= 180.0f32) { return .None }
     .Some((pitch,yaw))
 }
-priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.WorldWrite, marrow.Core, marrow.WorldRead, marrow.Net } {
+priv fn track_machine(i: u64,at: u64,m: Machine,ticking: bool) needs { marrow.Save, marrow.WorldWrite, marrow.Core, marrow.WorldRead, marrow.Net } {
     let .Some(w) = marrow.WorldRead.world_info(m.dim) else { return }
     let .Some(lease) = marrow.state_claim_server<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
@@ -106,7 +106,9 @@ priv fn track_machine(i: u64,at: u64,m: Machine) needs { marrow.Save, marrow.Wor
     let now = marrow.Core.tick()
     if !v.shaped || now != v.stamp+1u64 { v.shaped = publish_shapes(m) }
     v.stamp = now
-    if server_angle(m.dim,w) is .Some(angle) { aim_pose(mut v,w,angle) }
+    if ticking {
+        if server_angle(m.dim,w) is .Some(angle) { aim_pose(mut v,w,angle) }
+    }
     if old_pitch != v.pitch || old_yaw != v.yaw {
         if !write_angles(at,m,v.pitch,v.yaw) { return }
     }
@@ -136,7 +138,8 @@ priv fn visible_machine(v: Motion,dim: i32) -> bool needs { marrow.WorldRead } {
 // The packet index is a lookup hint only. A remote peer cannot allocate
 // a giant slot array by advertising a high directory offset. Only visible,
 // loaded controllers reach this function. Recycle expired local slots.
-priv fn receive_motion(mut scene: Scene,v: Motion,hint: u64) {
+priv fn receive_motion(mut scene: Scene,v: Motion,hint: u64) -> bool {
+    let cue = v.kind == 1u8 && v.charge == 7u8 && v.age == 0u32
     let n = scene.slots.len()
     let empty = n
     for j in 0u64..n {
@@ -146,14 +149,15 @@ priv fn receive_motion(mut scene: Scene,v: Motion,hint: u64) {
         // A never-used slot has age zero, including at the world origin.
         if (old.kind != 0u8 || old.age != 0u32) && old.dim == v.dim && old.x == v.x && old.y == v.y && old.z == v.z {
             // A delayed pose must not rewind charge, refresh expiry or replay a sound.
-            if old.stamp >= v.stamp { return }
+            if old.stamp >= v.stamp { return false }
             let cells = scene.slots.view_of_mut(); cells[i] = v.clone()
-            return
+            return cue && old.charge != 7u8
         }
         if old.kind == 0u8 && empty == n { empty = i }
     }
     if empty == n { scene.slots.push(v.clone()) }
     else { let cells = scene.slots.view_of_mut(); cells[empty] = v.clone() }
+    cue
 }
 priv fn client_motion() needs { marrow.Gpu, marrow.Ui, marrow.Core, marrow.WorldRead, marrow.Net } {
     let .Some(lease) = marrow.state_claim_client<Scene>(|| new_scene()) else { return }
@@ -178,7 +182,10 @@ priv fn client_motion() needs { marrow.Gpu, marrow.Ui, marrow.Core, marrow.World
         let v: Motion = Motion { kind:p[0],dim:wire.get_i32_le(p,2u64),x:wire.get_i32_le(p,6u64),y:wire.get_i32_le(p,10u64),z:wire.get_i32_le(p,14u64),
             pitch:std.f32.from_bits(wire.get_u32_le(p,18u64)),yaw:std.f32.from_bits(wire.get_u32_le(p,22u64)),shaped:false,charge:p[34],shot:wire.get_u64_le(p,26u64),stamp:wire.get_u64_le(p,35u64),age:0u32 }
         if !(v.pitch >= 0.0f32 && v.pitch <= 360.0f32 && v.yaw >= 0.0f32 && v.yaw <= 180.0f32) { continue }
-        if visible_machine(v,dim) { receive_motion(mut lease.value,v,p[1].to_u64()) }
+        if visible_machine(v,dim) {
+            // A later pose in this packet batch can already be at charge 8.
+            if receive_motion(mut lease.value,v,p[1].to_u64()) && world.is_some() { play_machine_cue(v) }
+        }
     }
     let _ = marrow.Gpu.set_block_outline_hidden(world.is_some() && (empty_gun_target(dim) || receiver_target(lease.value,dim).is_some()))
     if world is .Some(w) {
@@ -437,17 +444,17 @@ test "older or duplicate poses cannot restart charge cues or extend expiry" {
     v.kind = 1u8
     v.stamp = 12u64
     v.charge = 7u8
-    receive_motion(mut scene,v,4u64)
+    let _ = receive_motion(mut scene,v,4u64)
     { let cells = scene.slots.view_of_mut(); cells[4].age = 1u32 }
-    receive_motion(mut scene,v,7u64)
+    let _ = receive_motion(mut scene,v,7u64)
     assert !cue_due(scene.slots.view_of()[4],marrow.world_info_empty())
     v.charge = 6u8
     v.stamp = 11u64
-    receive_motion(mut scene,v,4u64)
+    let _ = receive_motion(mut scene,v,4u64)
     assert scene.slots.view_of()[4].age == 1u32 && scene.slots.view_of()[4].charge == 7u8
     v.stamp = 13u64
     v.charge = 8u8
-    receive_motion(mut scene,v,4u64)
+    let _ = receive_motion(mut scene,v,4u64)
     assert scene.slots.view_of()[4].age == 0u32 && scene.slots.view_of()[4].charge == 8u8
 }
 test "expired charge poses reject replay until slot reuse and reset on world change" {
@@ -456,20 +463,20 @@ test "expired charge poses reject replay until slot reuse and reset on world cha
     v.kind = 1u8
     v.charge = 7u8
     v.stamp = 11u64
-    receive_motion(mut scene,v,4u64)
+    let _ = receive_motion(mut scene,v,4u64)
     { let cells = scene.slots.view_of_mut(); cells[4].kind = 0u8; cells[4].age = 21u32 }
-    receive_motion(mut scene,v,5u64)
+    let _ = receive_motion(mut scene,v,5u64)
     v.stamp = 10u64
-    receive_motion(mut scene,v,6u64)
+    let _ = receive_motion(mut scene,v,6u64)
     for i in 0u64..scene.slots.len() { assert scene.slots.view_of()[i].kind == 0u8 }
     v.stamp = 12u64
-    receive_motion(mut scene,v,5u64)
+    let _ = receive_motion(mut scene,v,5u64)
     assert scene.slots.view_of()[4].kind == 1u8 && scene.slots.view_of()[4].age == 0u32
     let id = marrow.world_identity_empty()
     id.world_epoch = 2u64
     refresh_identity(mut scene,id)
     v.stamp = 0u64
-    receive_motion(mut scene,v,4u64)
+    let _ = receive_motion(mut scene,v,4u64)
     assert scene.slots.view_of()[4].kind == 1u8 && scene.slots.view_of()[4].stamp == 0u64
 }
 test "client poses sharing a directory hint remain independent and recycle expired slots" {
@@ -478,19 +485,19 @@ test "client poses sharing a directory hint remain independent and recycle expir
     v.kind = 1u8
     for i in 0u64..129u64 {
         v.x = i.to_i32()
-        receive_motion(mut scene,v,i%128u64)
+        let _ = receive_motion(mut scene,v,i%128u64)
     }
     assert scene.slots.len() == 129u64
     v.stamp = 1u64
     v.pitch = 27.0f32
-    receive_motion(mut scene,v,0u64)
+    let _ = receive_motion(mut scene,v,0u64)
     assert scene.slots.view_of()[0].pitch == 0.0f32
     assert scene.slots.view_of()[128].pitch == 27.0f32
     { let cells = scene.slots.view_of_mut(); cells[0] = idle_motion() }
-    receive_motion(mut scene,v,0u64)
+    let _ = receive_motion(mut scene,v,0u64)
     assert scene.slots.view_of()[0].kind == 0u8
     v.x = 500i32
-    receive_motion(mut scene,v,0u64)
+    let _ = receive_motion(mut scene,v,0u64)
     assert scene.slots.len() == 129u64 && scene.slots.view_of()[0].x == 500i32
 }
 
@@ -557,17 +564,20 @@ test "an idle rail offers a current pose on every tracking tick" {
         assert reset_angles(8u64,m)
         for i in 0u64..6u64 {
             marrow.sim_advance_tick(sim)
-            track_machine(0u64,8u64,m)
+            track_machine(0u64,8u64,m,i < 3u64)
         }
     }
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         let count = 0u64
         let prev = 0u64
+        let frozen = 0u64
         for i in 0u64..st.sent.len() {
             if st.sent[i].channel != prim.id_hash_full("dysoncubeproject:pose_v4") { continue }
             let p = st.sent[i].payload.view_of()
             assert p.len() == 43u64 && p[0] == 1u8 && p[34] == 0u8
             let tick = wire.get_u64_le(p,35u64)
+            if count == 2u64 { frozen = wire.get_u64_le(p,18u64) }
+            if count > 2u64 { assert wire.get_u64_le(p,18u64) == frozen }
             if count > 0u64 { assert tick == prev+1u64 }
             prev = tick
             count += 1u64
@@ -657,4 +667,25 @@ test "two simultaneous child cracks redirect independently until cancellation" {
         marrow.sim_set_breaking_overlay(sim,7i32,4i32,61i32,4i32,-1i32)
         assert marrow.sim_breaking_redirects(sim).len() == 1u64
     }
+}
+
+test "charge seven is audible once across a burst and frozen tracking snapshots" {
+    let scene = new_scene()
+    let v = idle_motion()
+    v.kind = 1u8
+    v.charge = 7u8
+    v.stamp = 11u64
+    assert receive_motion(mut scene,v,0u64)
+    assert !receive_motion(mut scene,v,1u64)
+    v.stamp = 12u64
+    assert !receive_motion(mut scene,v,1u64)
+    v.stamp = 13u64
+    v.charge = 8u8
+    assert !receive_motion(mut scene,v,1u64)
+    v.stamp = 14u64
+    v.charge = 0u8
+    assert !receive_motion(mut scene,v,0u64)
+    v.stamp = 21u64
+    v.charge = 7u8
+    assert receive_motion(mut scene,v,0u64)
 }

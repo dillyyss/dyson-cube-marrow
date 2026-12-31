@@ -261,9 +261,12 @@ priv fn tick_machines(c: Rules) -> u64 needs { marrow.Core, marrow.Net, marrow.W
         live += 1u64
         // FULL chunks can remain visible outside simulation distance. Keep
         // capabilities bound but do not advance block entity work or pose.
-        if !marrow.WorldRead.should_tick_blocks_at(m.dim,m.x >> 4i32,m.z >> 4i32) { continue }
-        if m.receiver { let _ = receiver_tick(data,at,m,c) } else { run_rail(at,m,c) }
-        track_machine(i,at,m)
+        let ticking = marrow.WorldRead.should_tick_blocks_at(m.dim,m.x >> 4i32,m.z >> 4i32)
+        if ticking {
+            if m.receiver { let _ = receiver_tick(data,at,m,c) } else { run_rail(at,m,c) }
+        }
+        // Keep visible components and collision shapes available to new trackers.
+        track_machine(i,at,m,ticking)
     }
 
     if changed {
