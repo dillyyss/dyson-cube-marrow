@@ -28,13 +28,18 @@ priv fn return_cursor(id: u32,b: [u8; 40]) -> bool needs { marrow.Save, marrow.W
     empty[26] = 0u8
     empty[27] = 0u8
     wire.put_u64_le(mut empty,32u64,0u64)
-    if !held_write(empty) { return false }
-    if marrow.WorldWrite.player_give(id,held_hash(b),meta,b[24].to_u32()) {
-        let _ = marrow.WorldWrite.player_save(id)
-        return true
-    }
-    let _ = held_write(b)
-    false
+    // Tag the original record in place. held_read rejects the high bit,
+    // so an interrupted handoff cannot automatically give the stack twice.
+    let .Some(current) = held_read(wire.get_u64_le(b,8u64),wire.get_u64_le(b,16u64)) else { return false }
+    for i in 0u64..40u64 { if b[i] != current[i] { return false } }
+    let busy = b.clone()
+    busy[27] = busy[27] | 128u8
+    if !held_write(busy) { return false }
+    let accepted = marrow.WorldWrite.player_give(id,held_hash(b),meta,b[24].to_u32())
+    if accepted { let _ = marrow.WorldWrite.player_save(id) }
+    let final_record = if accepted { empty.clone() } else { b.clone() }
+    if !held_write(final_record) && !held_write(final_record) { return false }
+    accepted
 }
 priv fn return_closed() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let players: [u32; 1024] = [0u32; 1024]
@@ -244,6 +249,7 @@ test "right split, deposit one, stale session and close recovery" {
         assert r[40] == 1u8 && c[24] == 4u8
         marrow.sim_clear_player_saves(sim)
         assert return_cursor(1u32,c)
+        assert !return_cursor(1u32,c)
         assert marrow.sim_player_saves(sim).len() == 1u64
         assert marrow.WorldRead.player_slot_get(1u32,0u16).amount == 8i64
     }

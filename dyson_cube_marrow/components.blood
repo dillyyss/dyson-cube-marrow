@@ -188,7 +188,17 @@ test "fresh server reconstructs cursor from saved bytes with no inherited metada
         assert !return_cursor(1u32,held)
         assert marrow.Save.save_blob(patch_key(held),side[0u64..length.to_u64()])
         let .Some(reloaded) = held_read(11u64,12u64) else { assert false; return }
-        assert return_cursor(1u32,reloaded)
+        v.game_mode = marrow.GAME_MODE_SPECTATOR
+        marrow.sim_set_player_vitals(second,1u32,.Some(v))
+        marrow.sim_set_faults(second,marrow.SimFaultConfig.fail_after(marrow.SIM_FAULT_SAVE_BLOB,1u16,1u16))
+        assert !return_cursor(1u32,reloaded)
+        assert !marrow.SimFaultConfig.is_active(marrow.sim_faults(second))
+        let .Some(retry) = held_read(11u64,12u64) else { assert false; return }
+        assert retry[24] == 3u8 && retry[27] == 1u8
+        v.game_mode = marrow.GAME_MODE_SURVIVAL
+        marrow.sim_set_player_vitals(second,1u32,.Some(v))
+        assert return_cursor(1u32,retry)
+        assert !return_cursor(1u32,retry)
         let s = marrow.WorldRead.player_slot_get(1u32,0u16)
         assert s.amount == 3i64 && checked_patch(s.aux_val.to_u32(),original[0u64..size.to_u64()])
         let .Some(empty) = held_read(11u64,12u64) else { assert false; return }
