@@ -366,6 +366,18 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Input, 
         icon.count = p[40].to_u32()
         marrow.Ui.item("held",icon,marrow.rect(mx-8.0f32,my-8.0f32,16.0f32,16.0f32))
     }
+    if lease.value.panel.pending == 0u8 && !lease.value.panel.down && lease.value.panel.drag == 0u64 {
+        if !down && slot < 37u8 && p[40] == 0u8 && marrow.Input.keybind_just_pressed(prim.id_hash_full("key.drop")) {
+            let ctrl = marrow.Input.key_down(341u32) || marrow.Input.key_down(345u32)
+            lease.value.panel.swap_target = slot
+            lease.value.panel.pending = if ctrl { 165u8 } else { 164u8 }
+            lease.value.panel.last_slot = 255u8
+        } else if down && p[40] != 0u8 && slot >= 37u8 && (mx < x || my < y || mx >= x+176.0f32 || my >= y+184.0f32) {
+            lease.value.panel.swap_target = 37u8
+            lease.value.panel.pending = if right { 166u8 } else { 167u8 }
+            lease.value.panel.last_slot = 255u8
+        }
+    }
     if !down && !lease.value.panel.down && slot < 37u8 && p[40] == 0u8 && lease.value.panel.pending == 0u8 {
         for h in 0u8..11u8 {
             let number = h.to_u32()+1u32

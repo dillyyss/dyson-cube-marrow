@@ -143,7 +143,7 @@ test "quick move enforces slot bounds and reverse Titanium order" {
 }
 
 priv fn extended_action(op: u8) -> bool {
-    op == 114u8 || op == 115u8 || (op >= 153u8 && op <= 163u8)
+    op == 114u8 || op == 115u8 || (op >= 153u8 && op <= 167u8)
 }
 
 // Move an entire server-observed stack, reversing any short transfer.

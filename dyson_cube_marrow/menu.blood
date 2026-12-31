@@ -69,7 +69,7 @@ pub fn on_block_interact() -> bool needs { marrow.Core, marrow.WorldRead, marrow
 }
 priv fn menu_request_valid(menu: marrow.PlayerOpenMenu,op: u8,gen: u32) -> bool {
     menu.owner_mod_hash == prim.id_hash_full("dyson-cube-marrow") && menu.screen_id == MACHINE_SCREEN &&
-        !menu.is_vanilla_container && menu.has_pos && menu.session_gen != 0u32 && op <= 163u8 &&
+        !menu.is_vanilla_container && menu.has_pos && menu.session_gen != 0u32 && op <= 167u8 &&
         (op == 0u8 || gen == menu.session_gen)
 }
 // Several client ticks can reach the server together. Keep ordered actions
@@ -223,7 +223,9 @@ priv fn menu_server(refresh: bool) needs { marrow.Core, marrow.Save, marrow.Net,
         }
         if req[0] == 1u8 && !store_subscription(hi,lo,m.hi,m.lo) { continue }
         if req[0] == 2u8 && !unsubscribe(hi,lo) { continue }
-        if req[0] >= 153u8 {
+        if req[0] >= 164u8 {
+            let _ = toss_menu(sender,m,at,menu.session_gen,cursor,req[0],wire.get_u64_le(req,5u64))
+        } else if req[0] >= 153u8 {
             let target = wire.get_u64_le(req,5u64)
             if cursor[24] != 0u8 || target > 36u64 { continue }
             if req[0] == 163u8 {
@@ -334,7 +336,7 @@ test "only current owned positioned machine menu can submit actions" {
     assert menu_request_valid(v,1u8,9u32)
     assert !menu_request_valid(v,1u8,8u32)
     assert !menu_request_valid(v,2u8,0u32)
-    assert menu_request_valid(v,152u8,9u32) && menu_request_valid(v,162u8,9u32) && menu_request_valid(v,163u8,9u32) && !menu_request_valid(v,164u8,9u32)
+    assert menu_request_valid(v,152u8,9u32) && menu_request_valid(v,162u8,9u32) && menu_request_valid(v,163u8,9u32) && menu_request_valid(v,167u8,9u32) && !menu_request_valid(v,168u8,9u32)
     v.has_pos = false
     assert !menu_request_valid(v,1u8,9u32)
     v.has_pos = true
