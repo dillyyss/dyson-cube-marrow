@@ -2,18 +2,26 @@ namespace dyson_cube_marrow
 
 // EMRailEjectorRender uses whole ticks for beam geometry, fractional time only for noise.
 priv fn beam_vertices(origin: math.V3,q: anim.Quat,age: u64,seconds: f32) -> [u8; 192] {
+    launch_vertices(origin,q,age,seconds,false)
+}
+priv fn launch_vertices(origin: math.V3,q: anim.Quat,age: u64,seconds: f32,glow: bool) -> [u8; 192] {
     let p: [u8; 192] = [0u8; 192]
     let progress = age.to_f32()/28.0f32
     let span = 160.0f32*(2.0f32-progress*2.0f32)
     let width = 0.10f32+0.06f32*(1.0f32-progress)
-    let intensity = 1.2f32*(1.0f32-progress)
+    let intensity = if glow { 1.2f32 } else { 1.2f32*(1.0f32-progress) }
+    let radius = if glow { 0.18f32 } else { width }
+    let center = 0.75f32+(0.5f32+progress*1000.0f32)
     for i in 0u64..8u64 {
         let k = i%4u64
         let x = if k == 1u64 || k == 2u64 { span } else { 0.0f32 }
-        let r = if k < 2u64 { -width } else { width }
+        let r = if k < 2u64 { -radius } else { radius }
         let y = if i < 4u64 { r } else { 0.0f32 }
         let z = if i < 4u64 { 0.0f32 } else { r }
-        let d = anim.quat_rotate_vec(q,vec(x+0.12f32,y+0.45f32,z+0.5f32))
+        // The projectile starts at the gun pivot, outside the beam's pose push.
+        let dx = if k == 1u64 || k == 2u64 { radius } else { -radius }
+        let local = if glow { vec(center+dx,y-0.1f32,z) } else { vec(x+0.12f32,y+0.45f32,z+0.5f32) }
+        let d = anim.quat_rotate_vec(q,local)
         let o = i*24u64
         wire.put_u32_le(mut p,o,(origin.x+d.x).to_bits())
         wire.put_u32_le(mut p,o+4u64,(origin.y+d.y).to_bits())
@@ -54,6 +62,8 @@ priv fn render_launch(mut scene: Scene,v: Motion,cam: marrow.CameraPose,now: i64
     let p = beam_vertices(origin,q,age,seconds)
     let idx: [u32; 12] = [0u32,1u32,2u32,0u32,2u32,3u32,4u32,5u32,6u32,4u32,6u32,7u32]
     let _: bool = marrow.Gpu.vfx_draw(scene.beam,0u32,p,idx)
+    let glow = launch_vertices(origin,q,age,seconds,true)
+    let _: bool = marrow.Gpu.vfx_draw(scene.beam,0u32,glow,idx)
 }
 
 test "world launch uses the active camera time without a HUD frame and rejects cross-dimension poses" {
@@ -76,11 +86,12 @@ test "world launch uses the active camera time without a HUD frame and rejects c
         render_launch(mut scene,v,cam,41i64)
     }
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
-        assert st.vfx.vfx_draws.len() == 3u64
+        assert st.vfx.vfx_draws.len() == 4u64
         assert st.vfx.vfx_draws[0].indices.len() == 672u64
         assert st.vfx.vfx_draws[1].indices.len() == 12u64
         assert wire.get_u32_le(st.vfx.vfx_draws[1].verts_24b.view_of(),12u64) == (3.5f32/20.0f32).to_bits()
-        assert wire.get_u32_le(st.vfx.vfx_draws[2].verts_24b.view_of(),12u64) == (40.5f32/20.0f32).to_bits()
+        assert wire.get_u32_le(st.vfx.vfx_draws[2].verts_24b.view_of(),16u64) == 1.2f32.to_bits()
+        assert wire.get_u32_le(st.vfx.vfx_draws[3].verts_24b.view_of(),12u64) == (40.5f32/20.0f32).to_bits()
     })
 }
 test "halfway through launch both beam planes span 160 blocks at intensity 0.6" {
@@ -202,4 +213,16 @@ test "simulator accepts maximum charge and seven shock rings with the muzzle off
         assert wire.get_u32_le(st.vfx.vfx_draws[0].verts_24b.view_of(),0u64) == 0.12f32.to_bits()
         assert wire.get_u32_le(st.vfx.vfx_draws[1].verts_24b.view_of(),8u64) == 0.5f32.to_bits()
     })
+}
+
+test "projectile glow crosses at local X 501.25 halfway through launch" {
+    let q = rotation(vec(1.0f32,0.0f32,0.0f32),0.0f32)
+    let p = launch_vertices(vec(0.0f32,0.0f32,0.0f32),q,14u64,80.0f32,true)
+    assert wire.get_u32_le(p,0u64) == (501.25f32-0.18f32).to_bits()
+    assert wire.get_u32_le(p,24u64) == (501.25f32+0.18f32).to_bits()
+    assert wire.get_u32_le(p,4u64) == (-0.18f32-0.1f32).to_bits()
+    assert wire.get_u32_le(p,8u64) == 0u32
+    assert wire.get_u32_le(p,100u64) == (-0.1f32).to_bits()
+    assert wire.get_u32_le(p,104u64) == (-0.18f32).to_bits()
+    assert wire.get_u32_le(p,16u64) == 1.2f32.to_bits()
 }

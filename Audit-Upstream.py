@@ -106,4 +106,8 @@ for name in ["hologram", "receiver_hex", "rail_beam", "rail_electric"]:
     print(name, "SPIR-V headers and size OK")
 for name in ["SubscribeDysonGuiAddon","UnsubscribeDysonGuiAddon"]:
     print(name, "Java dimensions", re.findall(r"return (\d+);", java[name]))
-print("Blood subscription hover checks", re.findall(r"addon_hover\(mx,my,bx,by,[^)]*\)", text(port / "screen.blood")))
+screen = text(port / "screen.blood")
+check("if subscription_hover(mx,my,bx,by,i)" in screen and
+      "let size = if i == 0u8 { 16.0f32 } else { 14.0f32 }" in screen and
+      "addon_hover(mx,my,bx,by,size,size)" in screen, "subscription bounds")
+print("Blood subscription bounds: 16 and 14")
