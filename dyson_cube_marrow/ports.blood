@@ -104,7 +104,7 @@ test "server port request, saved progress, roof interruption and controller remo
             let (x,y,z) = child_offset(i)
             if structure_child(false,x,y,z) { marrow.WorldWrite.set_block(0i32,4i32+x,60i32+y,4i32+z,67u32) }
         }
-        assert on_server_tick() == 1u64
+        assert simulated_tick() == 1u64
         assert machine_port(m,marrow.PORT_DOMAIN_ITEM,64i64,false)
     }
     let r: marrow.PortIoRequest = marrow.port_io_request_empty()
@@ -144,12 +144,12 @@ test "server port request, saved progress, roof interruption and controller remo
     assert put.amount_or_total == 1i64
     marrow.sim_set_port_io_request(sim,.None)
     provide { marrow.SimHost(sim) } {
-        assert on_server_tick() == 1u64
+        assert simulated_tick() == 1u64
         let .Some(b_rail_buf) = read_rail(8u64,m) else { assert false; return }
         let b = b_rail_buf.view_of_mut()
         assert b[3] == 1u8 && b[40] == 2u8
         marrow.sim_set_chunk_block_ticking(sim,0i32,0i32,0i32,false)
-        assert on_server_tick() == 1u64
+        assert simulated_tick() == 1u64
         let .Some(paused) = read_rail(8u64,m) else { assert false; return }
         assert paused.view_of()[3] == 1u8
         marrow.sim_set_chunk_block_ticking(sim,0i32,0i32,0i32,true)
@@ -157,12 +157,12 @@ test "server port request, saved progress, roof interruption and controller remo
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
             st.dims[0u64].lights.insert(marrow.pack_block_pos(4i32,61i32,4i32),0xE0u8)
         })
-        assert on_server_tick() == 1u64
+        assert simulated_tick() == 1u64
         let .Some(stopped_rail_buf) = read_rail(8u64,m) else { assert false; return }
         let stopped = stopped_rail_buf.view_of_mut()
         assert stopped[3] == 0u8 && stopped[40] == 2u8
         marrow.WorldWrite.set_block(0i32,4i32,60i32,4i32,0u32)
-        assert on_server_tick() == 0u64
+        assert simulated_tick() == 0u64
         assert marrow.WorldRead.get_block(0i32,4i32,62i32,4i32) == 0u32
         assert marrow.WorldRead.get_block(0i32,4i32,63i32,4i32) == 9u32
     }

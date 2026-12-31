@@ -117,7 +117,7 @@ print("Blood subscription bounds: 16 and 14")
 
 # The Java lambda is named post, but it is registered on Pre.
 check("LevelTickEvent.Pre.class" in java["DysonCubeProject"], "level tick phase")
-tick = text(port / "lifecycle.blood").split("pub fn on_server_tick()", 1)[1].split("priv fn tick_machines", 1)[0]
-steps = ["menu_server()", "advancement_tick(c)", "generate_index(c)", "tick_machines(c)"]
+tick = text(port / "lifecycle.blood").split("priv fn level_pass(", 1)[1].split("priv fn tick_machines", 1)[0]
+steps = ["menu_server(ev.game_time%4i64 == 0i64)", "advancement_tick(c)", "generate_index(c)", "tick_machines(c,ev.dim)"]
 check([tick.index(step) for step in steps] == sorted(tick.index(step) for step in steps), "pre-level operation order")
 print("Matched pre-level operation order within the server callback")

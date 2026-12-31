@@ -154,7 +154,7 @@ priv fn reuse_icons(mut p: [u8],ack: u64) -> u64 {
     wire.put_u64_le(mut p,58u64,ack)
     66u64
 }
-priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.WorldRead, marrow.WorldWrite } {
+priv fn menu_server(refresh: bool) needs { marrow.Core, marrow.Save, marrow.Net, marrow.WorldRead, marrow.WorldWrite } {
     let .Some(lease) = marrow.state_claim_server<Scene>(|| new_scene()) else { return }
     defer marrow.state_release<Scene>(move lease)
     let pending = Vec.new<MenuRequest>()
@@ -271,7 +271,7 @@ priv fn menu_server() needs { marrow.Core, marrow.Save, marrow.Net, marrow.World
             wire.put_u32_le(mut p,8u64,wire.get_u32_le(b,20u64))
             wire.put_u32_le(mut p,12u64,c.ejector_buffer)
         }
-        if cargo_len == 0u64 && held[27] == 0u8 && wire.get_u32_le(req,1u64) == menu.session_gen && !sphere_refresh_due() {
+        if cargo_len == 0u64 && held[27] == 0u8 && wire.get_u32_le(req,1u64) == menu.session_gen && !refresh {
             p[16] = held[24]
             p[17] = held[25]
             if held[25] == 5u8 { wire.put_u64_le(mut p,18u64,held_hash(held)) }
@@ -372,7 +372,7 @@ test "structure activation resolves the owned controller and server checks reach
     let channel = prim.id_hash_full("dysoncubeproject:menu_request_v11")
     marrow.sim_push_packet(sim,channel,1u32,[1u8,26u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
-        let _ = on_server_tick()
+        let _ = simulated_tick()
         let .Some((a,b)) = subscription(7u64,8u64) else { assert false; return }
         assert a == 7u64 && b == 8u64
     }
@@ -382,7 +382,7 @@ test "structure activation resolves the owned controller and server checks reach
     assert marrow.sim_set_dimension_name(sim,0i32,"minecraft:overworld")
     marrow.sim_push_packet(sim,channel,1u32,[1u8,27u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
-        let _ = on_server_tick()
+        let _ = simulated_tick()
         let .Some((a,b)) = subscription(7u64,8u64) else { assert false; return }
         assert a == 2u64 && b == 3u64
     }
@@ -390,7 +390,7 @@ test "structure activation resolves the owned controller and server checks reach
     marrow.sim_set_world_info(sim,0i32,time)
     marrow.sim_push_packet(sim,channel,1u32,[2u8,27u8,0u8,0u8,0u8,1u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,2u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8])
     provide { marrow.SimHost(sim) } {
-        let _ = on_server_tick()
+        let _ = simulated_tick()
         let .Some((a,b)) = subscription(7u64,8u64) else { assert false; return }
         assert a == 7u64 && b == 8u64
     }
@@ -417,16 +417,16 @@ test "structure activation resolves the owned controller and server checks reach
     marrow.sim_push_packet(sim,channel,1u32,poll)
     marrow.sim_push_packet(sim,channel,1u32,click)
     provide { marrow.SimHost(sim) } {
-        menu_server()
+        menu_server(true)
         assert subscription(7u64,8u64) == .Some((7u64,8u64))
-        menu_server()
+        menu_server(true)
         assert subscription(7u64,8u64) == .Some((2u64,3u64))
     }
     // A repeated action ID must not execute even with a changed opcode.
     click[0] = 2u8
     marrow.sim_push_packet(sim,channel,1u32,click)
     provide { marrow.SimHost(sim) } {
-        menu_server()
+        menu_server(true)
         assert subscription(7u64,8u64) == .Some((2u64,3u64))
     }
     click[13] = 4u8
@@ -434,11 +434,11 @@ test "structure activation resolves the owned controller and server checks reach
     click[0] = 2u8
     marrow.sim_push_packet(sim,channel,1u32,poll)
     marrow.sim_push_packet(sim,channel,1u32,click)
-    provide { marrow.SimHost(sim) } { menu_server() }
+    provide { marrow.SimHost(sim) } { menu_server(true) }
     session.session_gen = 28u32
     assert marrow.sim_set_player_open_menu(sim,1u32,.Some(session))
     provide { marrow.SimHost(sim) } {
-        menu_server()
+        menu_server(true)
         assert subscription(7u64,8u64) == .Some((2u64,3u64))
     }
     marrow.sim_set_player_may_interact(sim,1u32,0i32,4i32,60i32,3i32,false)
@@ -489,15 +489,15 @@ test "teardown closes only matching viewers and a later tick returns the saved c
         b[25] = 2u8
         wire.put_u32_le(mut b,28u64,session.session_gen)
         assert held_write(b)
-        let _ = on_server_tick()
+        let _ = simulated_tick()
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(1u32,0u16))
         assert close_viewers(m)
         assert marrow.WorldRead.player_open_menu(1u32) is .None
         assert marrow.WorldRead.player_open_menu(2u32) is .None
         assert marrow.WorldRead.player_open_menu(3u32) is .Some(_)
         assert marrow.WorldWrite.open_screen(1u32,MACHINE_SCREEN,0i32,4i32,60i32,4i32)
-        let _ = on_server_tick()
-        let _ = on_server_tick()
+        let _ = simulated_tick()
+        let _ = simulated_tick()
         let .Some(after) = held_read(77u64,88u64) else { assert false; return }
         assert after[24] == 0u8
         let stack = marrow.WorldRead.player_slot_get(1u32,0u16)
@@ -505,16 +505,7 @@ test "teardown closes only matching viewers and a later tick returns the saved c
     }
 }
 
-priv fn sphere_refresh_due() -> bool needs { marrow.WorldRead } {
-    let dims: [i32; 256] = [0i32; 256]
-    let n = std.num.min(256u32,marrow.WorldRead.dimension_list(mut dims))
-    for i in 0u64..n.to_u64() {
-        if !overworld(dims[i]) { continue }
-        let .Some(w) = marrow.WorldRead.world_info(dims[i]) else { return true }
-        return w.game_time%4i64 == 0i64
-    }
-    true
-}
+
 
 test "queued actions have per-player and aggregate bounds and never retain polls" {
     let q = Vec.new<MenuRequest>()

@@ -3,21 +3,21 @@ Push-Location $PSScriptRoot
 $previousSdk = $env:MARROW_SDK
 $previousPath = $env:Path
 try {
-    $env:MARROW_SDK = (Resolve-Path './build/tools328').Path
-    $env:Path = "$env:MARROW_SDK/bin;$PSScriptRoot/build/tools328/blood/bin;$previousPath"
-    if ((marrow --version) -notmatch '^marrow 0\.3\.28\b' -or (blood --version) -notmatch '^blood 0\.0\.28\b') { throw 'Expected isolated Marrow 0.3.28 and Blood 0.0.28' }
+    $env:MARROW_SDK = (Resolve-Path './build/tools329').Path
+    $env:Path = "$env:MARROW_SDK/bin;$PSScriptRoot/build/tools329/blood/bin;$previousPath"
+    if ((marrow --version) -notmatch '^marrow 0\.3\.29\b' -or (blood --version) -notmatch '^blood 0\.0\.28\b') { throw 'Expected isolated Marrow 0.3.29 and Blood 0.0.28' }
     marrow test ./dyson_cube_marrow --all-errors
     if ($LASTEXITCODE) { throw 'Core tests failed' }
     & ./Test-Models.ps1
     marrow check ./dyson_cube_marrow --strict-wiring
     if ($LASTEXITCODE) { throw 'Wiring failed' }
-    marrow fuse --compile ./dyson_cube_marrow --mc 26.4.1 --sdk $env:MARROW_SDK --release -o build/dyson-dev328.clot
+    marrow fuse --compile ./dyson_cube_marrow --mc 26.4.1 --sdk $env:MARROW_SDK --release -o build/dyson-dev329.clot
     if ($LASTEXITCODE) { throw 'Compile failed' }
-    marrow inspect build/dyson-dev328.clot --content
+    marrow inspect build/dyson-dev329.clot --content
     if ($LASTEXITCODE) { throw 'Inspection failed' }
     # Verify all compiled modules made it into the local clot byte for byte.
     $binary = [Text.Encoding]::GetEncoding(28591)
-    $clot = $binary.GetString([IO.File]::ReadAllBytes((Resolve-Path 'build/dyson-dev328.clot')))
+    $clot = $binary.GetString([IO.File]::ReadAllBytes((Resolve-Path 'build/dyson-dev329.clot')))
     foreach ($name in 'receiver_hex.vert.bin','receiver_hex.frag.bin','hologram.vert.bin','hologram.frag.bin','rail_beam.vert.bin','rail_beam.frag.bin','rail_electric.vert.bin','rail_electric.frag.bin') {
 
         $bytes = [IO.File]::ReadAllBytes((Resolve-Path "dyson_cube_marrow/assets/dysoncubeproject/data/$name"))

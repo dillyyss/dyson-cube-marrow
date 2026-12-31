@@ -112,7 +112,7 @@ priv fn run_rail(at: u64,m: Machine,c: Rules) needs { marrow.Save, marrow.WorldR
     let .Some(s) = load_sphere(m.hi,m.lo) else { return }
     let sky: bool = machine_sky(m)
     let angle = server_angle(m.dim,w)
-    let day = angle.is_some() && (marrow.WorldRead.dimension_is_day(m.dim) ?? false)
+    let day = angle.is_some() && rail_not_night(m.dim)
     let completed: Option<Sphere> = rail_step(mut b,s,w,sky,day,angle ?? 0.0f32,c)
 
     if completed is .Some(out) {
@@ -311,4 +311,21 @@ test "accepted stack cannot replay if both acknowledgement saves fail" {
         assert !recover_cargo(8u64,m)
     }
     assert marrow.sim_container_drops_len(sim) == 1u64
+}
+
+priv fn rail_not_night(dim: i32) -> bool needs { marrow.WorldRead } {
+    let .Some(day) = marrow.WorldRead.dimension_is_day(dim) else { return false }
+    return day || (marrow.WorldRead.dimension_flags(dim) & marrow.DIM_FLAG_HAS_FIXED_TIME) != 0u32
+}
+test "fixed time is neither day nor night" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    marrow.sim_set_dimension_flags(sim,2i32,marrow.DIM_FLAG_LOADED)
+    marrow.sim_set_dimension_is_day(sim,2i32,.Some(false))
+    provide { marrow.SimHost(sim) } {
+        assert !rail_not_night(2i32)
+        marrow.sim_set_dimension_flags(sim,2i32,marrow.DIM_FLAG_LOADED | marrow.DIM_FLAG_HAS_FIXED_TIME)
+        assert rail_not_night(2i32)
+        assert marrow.WorldRead.dimension_is_day(2i32) == .Some(false)
+    }
 }

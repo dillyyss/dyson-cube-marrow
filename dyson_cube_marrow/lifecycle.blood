@@ -188,18 +188,28 @@ priv fn finish_loot(at: u64,m: Machine,sid: u32,accepted: bool) -> bool needs { 
 
 // Reconcile only after the host has committed a controller removal. A vetoed
 // break leaves the original controller intact and must leave its children too.
-pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
-    // Run even when no machine remains, so detached cursors can be recovered.
+pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     return_closed()
-    let c = server_rules()
-    // DysonCubeProject.java:59 subscribes to Pre despite naming the argument post.
-    // Publish prior consumption and milestones before refill and machine work.
-    // Neither the parent block registry nor a machine is needed for generation.
-    menu_server()
-    advancement_tick(c)
-    generate_index(c)
-    tick_machines(c)
 }
+pub fn on_server_level_pre_tick(ev: marrow.ServerLevelPreTickEvent) needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    let _ = level_pass(ev)
+}
+priv fn level_pass(ev: marrow.ServerLevelPreTickEvent) -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    let c = server_rules()
+    if !ev.dim_type_truncated && marrow.server_level_pre_tick_is_type(ev,"minecraft:overworld") {
+        menu_server(ev.game_time%4i64 == 0i64)
+        if ev.game_time%200i64 == 0i64 { advancement_tick(c) }
+        generate_index(c)
+    }
+    if !ev.runs_normally { return 0u64 }
+    tick_machines(c,ev.dim)
+}
+priv fn simulated_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+    on_server_tick()
+    let time = if marrow.WorldRead.world_info(0i32) is .Some(w) { w.game_time } else { 0i64 }
+    level_pass(marrow.server_level_pre_tick_event(0i32,time,.Some("minecraft:overworld"),true))
+}
+
 // Mc264Adapter.onServerFullChunkStatusChange deliberately does not
 // dispatch this hook. A pause, mirror eviction or missing child is distinct.
 pub fn on_chunk_unload() needs { marrow.Core, marrow.WorldRead } {
@@ -235,7 +245,7 @@ priv fn resume_machine(i: u64,at: u64,m: Machine) -> bool needs { marrow.Core, m
     slots[i] = idle_motion()
     true
 }
-priv fn tick_machines(c: Rules) -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+priv fn tick_machines(c: Rules,dim: i32) -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let .Some(data_buf) = directory_read(false) else { return 0u64 }
     let data: [u8] = data_buf.view_of_mut()
     let .Some(child) = marrow.WorldRead.block_state_id("dysoncubeproject:multiblock_structure") else { return 0u64 }
@@ -248,7 +258,7 @@ priv fn tick_machines(c: Rules) -> u64 needs { marrow.Core, marrow.Net, marrow.W
         let at: u64 = 8u64+i*40u64
         if data[at] == 0u8 { continue }
         let m: Machine = machine_at(data,at)
-        if !footprint_loaded(m) { continue }
+        if m.dim != dim || !footprint_loaded(m) { continue }
         let id: str = if m.receiver { "dysoncubeproject:ray_receiver_controller" } else { "dysoncubeproject:em_railejector_controller" }
         let .Some(expected) = marrow.WorldRead.block_state_id(id) else { continue }
         let .Some((state,intact)) = inspect_machine(m,child) else { continue }
@@ -348,18 +358,18 @@ test "receiver permission preflight, persisted ownership, unload and replacement
     marrow.sim_set_player_may_interact(sim,1u32,0i32,4i32,64i32,4i32,true)
     provide { marrow.SimHost(sim) } {
         assert on_block_place()
-        assert on_server_tick() == 1u64
+        assert simulated_tick() == 1u64
         assert marrow.WorldRead.get_block(0i32,4i32,64i32,4i32) == 67u32
         assert marrow.WorldRead.get_block(0i32,3i32,60i32,3i32) == 0u32
         marrow.WorldWrite.set_block(0i32,4i32,61i32,4i32,0u32)
         marrow.WorldWrite.set_block(0i32,3i32,60i32,4i32,9u32)
     }
     marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,false)
-    provide { marrow.SimHost(sim) } { assert on_server_tick() == 0u64 }
+    provide { marrow.SimHost(sim) } { assert simulated_tick() == 0u64 }
     marrow.sim_set_chunk_loaded(sim,0i32,0i32,0i32,true)
     provide { marrow.SimHost(sim) } {
         assert marrow.WorldRead.get_block(0i32,4i32,64i32,4i32) == 67u32
-        assert on_server_tick() == 0u64
+        assert simulated_tick() == 0u64
         assert marrow.WorldRead.get_block(0i32,4i32,60i32,4i32) == 0u32
         assert marrow.WorldRead.get_block(0i32,4i32,64i32,4i32) == 0u32
         assert marrow.WorldRead.get_block(0i32,3i32,60i32,4i32) == 9u32
@@ -443,13 +453,13 @@ test "committed removal survives replacement and never deletes the new controlle
             if structure_child(true,x,y,z) { marrow.WorldWrite.set_block(0i32,4i32+x,60i32+y,4i32+z,67u32) }
         }
         assert target_machine(b,0i32,4i32,60i32,4i32) is .None
-        assert on_server_tick() == 0u64
+        assert simulated_tick() == 0u64
         assert marrow.WorldRead.get_block(0i32,4i32,60i32,4i32) == 66u32
         assert marrow.WorldRead.get_block(0i32,4i32,64i32,4i32) == 0u32
         let .Some(cleaned_buf) = directory_read(false) else { assert false; return }
         let cleaned: [u8] = cleaned_buf.view_of_mut()
         assert cleaned[8] == 0u8
-        assert on_server_tick() == 0u64
+        assert simulated_tick() == 0u64
         encode_machine(mut b,8u64,m)
         assert b[10] == 0u8
     }
@@ -479,7 +489,7 @@ test "129th controller preserves alpha slots and balances and reloads independen
         marrow.WorldWrite.set_block(0i32,4i32,60i32,4i32,66u32)
         assert install_machine(m,1u32,67u32)
         assert save_balance(5128u64,m,37u32)
-        assert on_server_tick() == 1u64
+        assert simulated_tick() == 1u64
         let .Some(buf) = directory_read(false) else { assert false; return }
         let data = buf.view_of()
         assert directory_count(data) == 256u64
@@ -514,8 +524,8 @@ test "controller refusal survives directory reload and disabled drops accept onc
     provide { marrow.SimHost(sim) } {
         let .Some(saved) = directory_read(false) else { assert false; return }
         assert saved.view_of()[11] == LOOT_READY && wire.get_u32_le(saved.view_of(),28u64) == 66u32
-        assert on_server_tick() == 0u64
-        assert on_server_tick() == 0u64
+        assert simulated_tick() == 0u64
+        assert simulated_tick() == 0u64
         let .Some(done) = directory_read(false) else { assert false; return }
         assert done.view_of()[8] == 0u8
     }
@@ -543,17 +553,17 @@ test "pre-level generation funds the first machine pass and preserves consumptio
         marrow.WorldWrite.set_block(0i32,4i32,60i32,4i32,66u32)
         assert install_machine(m,1u32,67u32)
         assert save_sphere(m.hi,m.lo,Sphere { beams:1u32,sails:5u32,stored:0u32,consumed:17u32 })
-        assert on_server_tick() == 1u64
+        assert simulated_tick() == 1u64
         let .Some(dir) = directory_read(false) else { assert false; return }
         assert balance(dir.view_of(),8u64) == .Some(100u32)
         let .Some(first) = load_sphere(m.hi,m.lo) else { assert false; return }
         assert first.stored == 0u32 && first.consumed == 100u32
-        assert on_server_tick() == 1u64
+        assert simulated_tick() == 1u64
         assert balance(dir.view_of(),8u64) == .Some(200u32)
         let .Some(second) = load_sphere(m.hi,m.lo) else { assert false; return }
         assert second.stored == 0u32 && second.consumed == 100u32
         marrow.sim_set_chunk_block_ticking(sim,0i32,0i32,0i32,false)
-        assert on_server_tick() == 1u64
+        assert simulated_tick() == 1u64
         assert balance(dir.view_of(),8u64) == .Some(200u32)
         let .Some(paused) = load_sphere(m.hi,m.lo) else { assert false; return }
         assert paused.stored == 100u32 && paused.consumed == 0u32
@@ -565,7 +575,11 @@ test "sphere generation is independent of child registration" {
     defer { marrow.sim_close(move sim) }
     provide { marrow.SimHost(sim) } {
         assert save_sphere(42u64,55u64,Sphere { beams:1u32,sails:5u32,stored:0u32,consumed:17u32 })
-        assert on_server_tick() == 0u64
+        on_server_level_pre_tick(marrow.server_level_pre_tick_event(0i32,4i64,.Some("minecraft:the_nether"),true))
+        on_server_level_pre_tick(marrow.server_level_pre_tick_event(0i32,4i64,.None,true))
+        let .Some(before) = load_sphere(42u64,55u64) else { assert false; return }
+        assert before.stored == 0u32 && before.consumed == 17u32
+        on_server_level_pre_tick(marrow.server_level_pre_tick_event(9i32,4i64,.Some("minecraft:overworld"),true))
         let .Some(s) = load_sphere(42u64,55u64) else { assert false; return }
         assert s.stored == 100u32 && s.consumed == 0u32
     }
@@ -592,7 +606,7 @@ test "accepted controller enqueue is fenced across failed acknowledgement saves"
         assert !marrow.SimFaultConfig.is_active(marrow.sim_faults(sim))
     }
     provide { marrow.SimHost(sim) } {
-        assert on_server_tick() == 0u64
+        assert simulated_tick() == 0u64
         let .Some(saved) = directory_read(false) else { assert false; return }
         assert saved.view_of()[11] == LOOT_BUSY
     }
