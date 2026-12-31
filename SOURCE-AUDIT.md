@@ -1,6 +1,6 @@
 # Standalone coverage against Dyson Cube Project 1.0.5
 
-Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies the corresponding Blood files and known differences. A mapped class does not establish behavioral parity. The standalone percentage is the weighted estimate in README.md.
+Reference commit 13c01e04e324ad08d430a280e045f1399b499e6b. Each row identifies the corresponding Blood files and known differences. A mapped class does not establish behavioral parity. The [current re-audit](PARITY-REVIEW.md) supersedes earlier scores and records known failures separately from in-game checks.
 
 | Upstream class | Local implementation | Scope and open work |
 | --- | --- | --- |
