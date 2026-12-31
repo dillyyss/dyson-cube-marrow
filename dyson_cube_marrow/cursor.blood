@@ -652,3 +652,35 @@ test "creative drag requires authority and fills machine and player to capacity"
         assert after[24] == 0u8
     }
 }
+
+test "full rail toss debits once and a failed acknowledgement fences replay" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let _ = marrow.sim_add_player(sim,1u32,0i32,marrow.Vec3d {x:0.0f64,y:60.0f64,z:0.0f64})
+    let v = marrow.player_vitals_empty()
+    v.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(sim,1u32,.Some(v))
+    let m = Machine {dim:0i32,x:0i32,y:60i32,z:0i32,receiver:false,hi:1u64,lo:2u64}
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let .Some(raw) = read_rail(8u64,m) else { assert false; return }
+        let b = raw.view_of_mut()
+        b[40] = 6u8
+        b[41] = 1u8
+        assert save_rail(8u64,b)
+        let .Some(a) = held_read(1u64,2u64) else { assert false; return }
+        assert toss_menu(1u32,m,8u64,7u32,a,165u8,0u64)
+        let .Some(done) = read_rail(8u64,m) else { assert false; return }
+        assert done.view_of()[40] == 0u8
+        let .Some(c) = held_read(1u64,2u64) else { assert false; return }
+        c[24] = 2u8
+        c[25] = 1u8
+        assert held_write(c)
+        marrow.sim_set_faults(sim,marrow.SimFaultConfig.fail_after(marrow.SIM_FAULT_SAVE_BLOB,1u16,2u16))
+        assert !toss_menu(1u32,m,8u64,7u32,c,167u8,37u64)
+        assert held_read(1u64,2u64) is .None
+        assert !toss_menu(1u32,m,8u64,7u32,c,167u8,37u64)
+        let drops = marrow.sim_player_toss_drops(sim)
+        assert drops.len() == 2u64 && drops[0].count == 6u32 && drops[1].count == 2u32
+    }
+}

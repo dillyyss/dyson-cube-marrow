@@ -196,8 +196,10 @@ pub fn on_server_level_pre_tick(ev: marrow.ServerLevelPreTickEvent) needs { marr
 }
 priv fn level_pass(ev: marrow.ServerLevelPreTickEvent) -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let c = server_rules()
+    // Drain the shared request queue once per server pass. Custom levels
+    // sharing a type must not multiply the per-sender action budget.
+    if ev.dim == 0i32 { menu_server(ev.game_time%4i64 == 0i64) }
     if !ev.dim_type_truncated && marrow.server_level_pre_tick_is_type(ev,"minecraft:overworld") {
-        menu_server(ev.game_time%4i64 == 0i64)
         if ev.game_time%200i64 == 0i64 { advancement_tick(c) }
         generate_index(c)
     }
@@ -558,6 +560,12 @@ test "pre-level generation funds the first machine pass and preserves consumptio
         assert balance(dir.view_of(),8u64) == .Some(100u32)
         let .Some(first) = load_sphere(m.hi,m.lo) else { assert false; return }
         assert first.stored == 0u32 && first.consumed == 100u32
+        on_server_level_pre_tick(marrow.server_level_pre_tick_event(9i32,200i64,.Some("minecraft:overworld"),true))
+        let .Some(extra) = load_sphere(m.hi,m.lo) else { assert false; return }
+        assert extra.stored == 100u32 && extra.consumed == 0u32
+        assert balance(dir.view_of(),8u64) == .Some(100u32)
+        on_server_level_pre_tick(marrow.server_level_pre_tick_event(0i32,201i64,.Some("minecraft:overworld"),false))
+        assert balance(dir.view_of(),8u64) == .Some(100u32)
         assert simulated_tick() == 1u64
         assert balance(dir.view_of(),8u64) == .Some(200u32)
         let .Some(second) = load_sphere(m.hi,m.lo) else { assert false; return }

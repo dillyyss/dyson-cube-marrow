@@ -1,5 +1,7 @@
 # Submitted Dyson SDK requests
 
+All three issues are closed. The development checkout uses the shipped Marrow 0.3.29 APIs. See [the current audit](PARITY-REVIEW.md) for implementation and validation. The original submission text follows.
+
 [Fixed time #4118](https://github.com/MarrowMC/marrow/issues/4118) | [Level pre-tick #4119](https://github.com/MarrowMC/marrow/issues/4119) | [Player toss #4120](https://github.com/MarrowMC/marrow/issues/4120)
 
 ## [feat] Expose the fixed-time flag of a loaded server dimension
