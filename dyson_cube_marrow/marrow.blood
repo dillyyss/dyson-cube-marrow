@@ -7,7 +7,7 @@ Mod {
     namespaces: ["dysoncubeproject"]
     mc: ["26.4.1"]
     caps: [.WorldRead, .WorldWrite, .Save, .Files, .Hud, .Net, .Assets, .Input, .Render]
-    hooks: [.BlockPlace, .BlockBreakCommitted, .ServerTick, .PortIo, .WorldLoad, .ClientTick, .BlockInteract, .Hud2d, .ItemTooltip, .Shutdown, .WorldRenderInstanced, .CommandExec, .CommandSuggest]
+    hooks: [.BlockPlace, .BlockBreakCommitted, .ServerTick, .ChunkUnload, .PortIo, .WorldLoad, .ClientTick, .BlockInteract, .Hud2d, .ItemTooltip, .Shutdown, .WorldRenderInstanced, .CommandExec, .CommandSuggest]
     commands: [Command { name: "dysoncubeproject", side: .Server, perm_level: 4, children: [
         Literal { name: "set", children: [
             Literal { name: "beams", children: [Arg { name: "sphereId", kind: .String, children: [Arg { name: "value", kind: .Int, min: 0, executable: true }] }] },

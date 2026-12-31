@@ -9,6 +9,7 @@ priv struct Motion {
     pub z: i32
     pub pitch: f32
     pub yaw: f32
+    pub unloaded: bool
     pub shaped: bool
     pub charge: u8
     pub shot: u64
@@ -16,7 +17,7 @@ priv struct Motion {
     pub age: u32
 }
 priv fn idle_motion() -> Motion {
-    Motion {kind:0u8,dim:0i32,x:0i32,y:0i32,z:0i32,pitch:0.0f32,yaw:0.0f32,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32}
+    Motion {kind:0u8,dim:0i32,x:0i32,y:0i32,z:0i32,pitch:0.0f32,yaw:0.0f32,unloaded:false,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32}
 }
 priv struct Scene {
     pub pages: IconPages
@@ -92,7 +93,7 @@ priv fn track_machine(i: u64,at: u64,m: Machine,ticking: bool) needs { marrow.Sa
     let fresh: bool = v.kind != kind || v.x != m.x || v.y != m.y || v.z != m.z || v.dim != m.dim
     if fresh {
         let .Some((pitch,yaw)) = saved_angles(at,m) else { return }
-        v = Motion { kind:kind,dim:m.dim,x:m.x,y:m.y,z:m.z,pitch:pitch,yaw:yaw,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32 }
+        v = Motion { kind:kind,dim:m.dim,x:m.x,y:m.y,z:m.z,pitch:pitch,yaw:yaw,unloaded:false,shaped:false,charge:0u8,shot:0u64,stamp:0u64,age:0u32 }
     }
     let old_pitch = v.pitch
     let old_yaw = v.yaw
@@ -180,7 +181,7 @@ priv fn client_motion() needs { marrow.Gpu, marrow.Ui, marrow.Core, marrow.World
         let .Some((_,n)) = marrow.Net.recv(prim.id_hash_full("dysoncubeproject:pose_v4"),mut p) else { break }
         if n != 43u32 || p[34] >= 120u8 || p[1] >= 128u8 || (p[0] != 1u8 && p[0] != 2u8) { continue }
         let v: Motion = Motion { kind:p[0],dim:wire.get_i32_le(p,2u64),x:wire.get_i32_le(p,6u64),y:wire.get_i32_le(p,10u64),z:wire.get_i32_le(p,14u64),
-            pitch:std.f32.from_bits(wire.get_u32_le(p,18u64)),yaw:std.f32.from_bits(wire.get_u32_le(p,22u64)),shaped:false,charge:p[34],shot:wire.get_u64_le(p,26u64),stamp:wire.get_u64_le(p,35u64),age:0u32 }
+            pitch:std.f32.from_bits(wire.get_u32_le(p,18u64)),yaw:std.f32.from_bits(wire.get_u32_le(p,22u64)),unloaded:false,shaped:false,charge:p[34],shot:wire.get_u64_le(p,26u64),stamp:wire.get_u64_le(p,35u64),age:0u32 }
         if !(v.pitch >= 0.0f32 && v.pitch <= 360.0f32 && v.yaw >= 0.0f32 && v.yaw <= 180.0f32) { continue }
         if visible_machine(v,dim) {
             // A later pose in this packet batch can already be at charge 8.

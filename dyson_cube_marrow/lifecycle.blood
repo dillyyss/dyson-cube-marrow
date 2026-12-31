@@ -200,6 +200,41 @@ pub fn on_server_tick() -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead
     generate_index(c)
     tick_machines(c)
 }
+// Mc264Adapter.onServerFullChunkStatusChange deliberately does not
+// dispatch this hook. A pause, mirror eviction or missing child is distinct.
+pub fn on_chunk_unload() needs { marrow.Core, marrow.WorldRead } {
+    let ev = marrow.Core.event_context()
+    let .Some(lease) = marrow.state_claim_server<Scene>(|| new_scene()) else { return }
+    defer marrow.state_release<Scene>(move lease)
+    let slots = lease.value.slots.view_of_mut()
+    for i in 0u64..slots.len() {
+        if slots[i].kind == 0u8 || slots[i].dim != ev.dim { continue }
+        if slots[i].x >> 4i32 == ev.cx && slots[i].z >> 4i32 == ev.cz {
+            slots[i].unloaded = true
+            slots[i].shaped = false
+        }
+    }
+}
+// Clear only the unsaved Java field on the next loaded pass. Retry failed
+// writes before resuming work. Avoid reading the directory on every unload.
+priv fn resume_machine(i: u64,at: u64,m: Machine) -> bool needs { marrow.Core, marrow.Save } {
+    let .Some(lease) = marrow.state_claim_server<Scene>(|| new_scene()) else { return false }
+    defer marrow.state_release<Scene>(move lease)
+    if i >= lease.value.slots.len() { return true }
+    let v = lease.value.slots.view_of()[i].clone()
+    if !v.unloaded { return true }
+    if !m.receiver && v.kind == 1u8 && v.dim == m.dim && v.x == m.x && v.y == m.y && v.z == m.z {
+        let .Some(raw) = read_rail(at,m) else { return false }
+        let rail = raw.view_of_mut()
+        if rail[2] != 0u8 {
+            rail[2] = 0u8
+            if !save_rail(at,rail) { return false }
+        }
+    }
+    let slots = lease.value.slots.view_of_mut()
+    slots[i] = idle_motion()
+    true
+}
 priv fn tick_machines(c: Rules) -> u64 needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let .Some(data_buf) = directory_read(false) else { return 0u64 }
     let data: [u8] = data_buf.view_of_mut()
@@ -261,6 +296,7 @@ priv fn tick_machines(c: Rules) -> u64 needs { marrow.Core, marrow.Net, marrow.W
         live += 1u64
         // FULL chunks can remain visible outside simulation distance. Keep
         // capabilities bound but do not advance block entity work or pose.
+        if !resume_machine(i,at,m) { continue }
         let ticking = marrow.WorldRead.should_tick_blocks_at(m.dim,m.x >> 4i32,m.z >> 4i32)
         if ticking {
             if m.receiver { let _ = receiver_tick(data,at,m,c) } else { run_rail(at,m,c) }
@@ -563,4 +599,39 @@ test "accepted controller enqueue is fenced across failed acknowledgement saves"
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         assert st.block_ops.loot_drops.len() == 1u64
     })
+}
+
+test "only a controller chunk unload clears cooldown and keeps saved progress" {
+    let sim = marrow.sim_new()
+    defer { marrow.sim_close(move sim) }
+    let m = Machine {dim:0i32,x:-1i32,y:60i32,z:16i32,receiver:false,hi:8u64,lo:9u64}
+    marrow.sim_set_world_info(sim,0i32,marrow.world_info_empty())
+    provide { marrow.SimHost(sim) } {
+        assert reset_rail(8u64,m)
+        let .Some(raw) = read_rail(8u64,m) else { assert false; return }
+        let r = raw.view_of_mut()
+        r[1] = 4u8
+        r[2] = 29u8
+        r[3] = 7u8
+        wire.put_u64_le(mut r,48u64,123u64)
+        assert save_rail(8u64,r)
+        track_machine(0u64,8u64,m,false)
+        for k in 0i32..3i32 {
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.current_event.dim = if k == 0i32 { 1i32 } else { 0i32 }
+                st.current_event.cx = if k == 1i32 { 0i32 } else { -1i32 }
+                st.current_event.cz = 1i32
+            })
+            on_chunk_unload()
+            if k == 2i32 {
+                marrow.sim_set_faults(sim,marrow.SimFaultConfig.fail_next(marrow.SIM_FAULT_SAVE_BLOB,1u16))
+                assert !resume_machine(0u64,8u64,m)
+            }
+            assert resume_machine(0u64,8u64,m)
+            let .Some(after) = read_rail(8u64,m) else { assert false; return }
+            let b = after.view_of()
+            assert b[2] == (if k == 2i32 { 0u8 } else { 29u8 })
+            assert b[1] == 4u8 && b[3] == 7u8 && wire.get_u64_le(b,48u64) == 123u64
+        }
+    }
 }
